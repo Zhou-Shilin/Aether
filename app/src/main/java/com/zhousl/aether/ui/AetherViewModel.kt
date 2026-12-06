@@ -99,8 +99,7 @@ import com.zhousl.aether.data.shouldMarkOnboardingCompleted
 import com.zhousl.aether.data.shouldLaunchOnboarding
 import com.zhousl.aether.data.shouldRevealFollowUpTourCard
 import com.zhousl.aether.data.resolveDefaultChatModelKey
-import com.zhousl.aether.data.resolveDefaultCompactingModelKey
-import com.zhousl.aether.data.resolveDefaultTitleModelKey
+import com.zhousl.aether.data.runCatchingPreservingCancellation
 import com.zhousl.aether.data.lowestAvailableReasoningEffort
 import com.zhousl.aether.data.resolveAutomaticModelKey
 import com.zhousl.aether.data.resolveModelSettings
@@ -133,18 +132,18 @@ import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 
-private const val FollowUpTourAutoOpenDelayMillis = 2_500L
+internal const val FollowUpTourAutoOpenDelayMillis = 2_500L
 private const val AppUpdateCheckIntervalMillis = 3L * 24L * 60L * 60L * 1000L
 private const val UpdateChannelNightly = "nightly"
-private const val LogcatReadTimeoutSeconds = 4L
+internal const val LogcatReadTimeoutSeconds = 4L
 private const val MaxSetupOutputChars = 48_000
-private const val SessionTitleSystemPrompt =
+internal const val SessionTitleSystemPrompt =
     "Generate a concise chat title for this conversation. Return only the title, in the user's language when possible, with no quotes, no emoji, and at most 6 words."
-private const val CompactCommand = "/compact"
+internal const val CompactCommand = "/compact"
 // Pi Coding Agent defaults: compact before the model loses the 16K response reserve.
 private const val ContextWindowTokens = 128_000L
 private const val AutoCompactionReserveTokens = 16_384L
-private const val MaxInlineImageAttachmentBytes = 5 * 1024 * 1024
+internal const val MaxInlineImageAttachmentBytes = 5 * 1024 * 1024
 
 internal fun shouldAutoCompactContext(
     usage: LlmTokenUsage?,
@@ -171,36 +170,37 @@ internal fun mergeImportedPiExtensions(
         .distinctBy(InstalledPiExtension::id)
         .sortedBy { it.name.lowercase(Locale.US) }
 
+
 class AetherViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
-    private val runtime = application.aetherRuntime
-    private val diagnosticLogger = runtime.diagnosticLogger
-    private val settingsRepository = runtime.settingsRepository
+    internal val runtime = application.aetherRuntime
+    internal val diagnosticLogger = runtime.diagnosticLogger
+    internal val settingsRepository = runtime.settingsRepository
     private val modKernel = runtime.modKernel
-    private val chatStateStore = runtime.chatStateStore
-    private val extensionsRepository = runtime.extensionsRepository
-    private val sessionExecutionManager = runtime.sessionExecutionManager
-    private val piCompletionClient: PiCompletionClient = runtime.piCompletionClient
-    private val piKernelBridge: PiKernelBridge = runtime.piKernelBridge
+    internal val chatStateStore = runtime.chatStateStore
+    internal val extensionsRepository = runtime.extensionsRepository
+    internal val sessionExecutionManager = runtime.sessionExecutionManager
+    internal val piCompletionClient: PiCompletionClient = runtime.piCompletionClient
+    internal val piKernelBridge: PiKernelBridge = runtime.piKernelBridge
     private val bashTool = runtime.bashTool
     private val rootSetupController = runtime.rootSetupController
-    private val workspaceFileBridge = runtime.workspaceFileBridge
-    private val runtimeWorkspaceFileBridge = runtime.runtimeWorkspaceFileBridge
+    internal val workspaceFileBridge = runtime.workspaceFileBridge
+    internal val runtimeWorkspaceFileBridge = runtime.runtimeWorkspaceFileBridge
     private val agentModeController = runtime.agentModeController
-    private val skillManager = runtime.skillManager
-    private val piExtensionManager = runtime.piExtensionManager
-    private val aetherAppExtensionManager = runtime.aetherAppExtensionManager
-    private val scheduledTaskManager = runtime.scheduledTaskManager
+    internal val skillManager = runtime.skillManager
+    internal val piExtensionManager = runtime.piExtensionManager
+    internal val aetherAppExtensionManager = runtime.aetherAppExtensionManager
+    internal val scheduledTaskManager = runtime.scheduledTaskManager
     private val appUpdateManager = AppUpdateManager(application.applicationContext)
     private var didEvaluateStartupUpdateCheck = false
-    private var lastTrackedTermuxDetectedIssue: TermuxSetupIssue? = null
-    private var pendingTermuxSetupSource: String? = null
+    internal var lastTrackedTermuxDetectedIssue: TermuxSetupIssue? = null
+    internal var pendingTermuxSetupSource: String? = null
     private var lastModelCatalogRequestKey: String = ""
     private var didInitializeStartupDraftModel = false
     private var didInitializeStartupDraftSkills = false
     private var didReceiveInitialChatState = false
-    private val _uiState = MutableStateFlow(AetherUiState())
+    internal val _uiState = MutableStateFlow(AetherUiState())
     private val _transientMessages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
     private var didEvaluateWorkspaceMode = false
     private var selectSessionJob: Job? = null
@@ -536,7 +536,7 @@ class AetherViewModel(
     }
 
     /** Pi model config carrying the models.dev capabilities currently known for this model. */
-    private fun AppSettings.toCatalogPiModelConfig(): PiModelConfig {
+    internal fun AppSettings.toCatalogPiModelConfig(): PiModelConfig {
         val state = _uiState.value
         val modelKey = thinkingCatalogKey(piProviderId, modelId)
         return toPiModelConfig(
@@ -898,7 +898,7 @@ class AetherViewModel(
                 )
             )
         }
-        runCatching {
+        runCatchingPreservingCancellation {
             withContext(Dispatchers.IO) {
                 runtime.piKernelBridge.ping(::applyPiCoreSetupUpdate)
             }
@@ -940,9 +940,9 @@ class AetherViewModel(
     }
 
     private suspend fun syncPiDiscoveredSkills() {
-        runCatching {
+        runCatchingPreservingCancellation {
             val response = piKernelBridge.listDiscoveredSkills()
-            val skills = response.optJSONArray("skills") ?: return@runCatching
+            val skills = response.optJSONArray("skills") ?: return@runCatchingPreservingCancellation
             val discovered = buildList {
                 for (index in 0 until skills.length()) {
                     val item = skills.optJSONObject(index) ?: continue
@@ -1081,7 +1081,7 @@ class AetherViewModel(
 
     suspend fun createAlpineTerminalLaunchSpec(): Result<AlpineTerminalLaunchSpec> =
         withContext(Dispatchers.IO) {
-            runCatching { runtime.alpineRuntime.createTerminalLaunchSpec() }
+            runCatchingPreservingCancellation { runtime.alpineRuntime.createTerminalLaunchSpec() }
         }
 
     suspend fun startAlpineChrome(): Result<Unit> =
@@ -1202,7 +1202,7 @@ class AetherViewModel(
         }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching {
+                runCatchingPreservingCancellation {
                     appUpdateManager.downloadApk(release) { progress ->
                         _uiState.update { current ->
                             current.copy(
@@ -1832,7 +1832,7 @@ class AetherViewModel(
             val loadedSession = if (sessionId == DraftSessionId) {
                 null
             } else {
-                runCatching {
+                runCatchingPreservingCancellation {
                     withContext(Dispatchers.IO) {
                         runtime.chatRepository.getSessionWithMessages(sessionId)
                     }
@@ -1910,7 +1910,7 @@ class AetherViewModel(
             viewModelScope.launch {
                 chatStateStore.flush()
                 val sharedWorkspaceFilePaths = withContext(Dispatchers.IO) {
-                    runCatching {
+                    runCatchingPreservingCancellation {
                         runtime.chatRepository.getUnreferencedWorkspaceFilePathsForDeletedSession(sessionId)
                     }.getOrElse { throwable ->
                         diagnosticLogger.exception(
@@ -1940,10 +1940,10 @@ class AetherViewModel(
         viewModelScope.launch {
             val didExport = runDataExport {
                 val session = runtime.chatRepository.getSessionWithMessages(sessionId) ?: return@runDataExport false
-                val piSession = runCatching { piKernelBridge.exportSessionJsonl(sessionId) }.getOrNull()
+                val piSession = runCatchingPreservingCancellation { piKernelBridge.exportSessionJsonl(sessionId) }.getOrNull()
                 val piPath = piSession?.optString("exported_path").orEmpty()
                 val piJsonl = piPath.takeIf(String::isNotBlank)
-                    ?.let { path -> runCatching { runtime.alpineRuntime.resolveGuestPath(path).readText(Charsets.UTF_8) }.getOrNull() }
+                    ?.let { path -> runCatchingPreservingCancellation { runtime.alpineRuntime.resolveGuestPath(path).readText(Charsets.UTF_8) }.getOrNull() }
                 writeTextToUri(
                     uri = destinationUri,
                     text = JSONObject().apply {
@@ -2006,7 +2006,7 @@ class AetherViewModel(
     fun importAllDataFromUri(sourceUri: Uri) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching {
+                runCatchingPreservingCancellation {
                     val rawValue = readTextFromUri(sourceUri)
                     val json = JSONObject(rawValue)
                     val importedSkills = skillManager.importSkillBundles(json.optJSONArray("skillBundles"))
@@ -2019,7 +2019,7 @@ class AetherViewModel(
             result
                 .onSuccess { imported ->
                     imported.piSessions.forEach { (sessionId, jsonl) ->
-                        runCatching {
+                        runCatchingPreservingCancellation {
                             val importedPi = piKernelBridge.importSessionJsonl(sessionId, jsonl)
                             val path = importedPi.optString("session_file")
                             runtime.chatRepository.upsertAgentSessionMetadata(
@@ -2217,7 +2217,7 @@ class AetherViewModel(
             viewModelScope.launch {
                 chatStateStore.flush()
                 val sharedWorkspaceFilePaths = withContext(Dispatchers.IO) {
-                    runCatching {
+                    runCatchingPreservingCancellation {
                         runtime.chatRepository.getUnreferencedWorkspaceFilePathsForDeletedMessages(
                             sessionId = sessionId,
                             messageIds = removedMessageIds,
@@ -2555,7 +2555,7 @@ class AetherViewModel(
                 normalizedConfig.authMethod != ProviderAuthMethod.OAuth ||
                 normalizedConfig.oauthCredentialJson.isBlank()
             ) {
-                runCatching { runtime.piKernelBridge.clearProviderCredential(normalizedConfig.id) }
+                runCatchingPreservingCancellation { runtime.piKernelBridge.clearProviderCredential(normalizedConfig.id) }
             }
             captureAnalyticsEvent(
                 event = "provider added",
@@ -2571,7 +2571,7 @@ class AetherViewModel(
     fun removeProviderConfig(id: String) {
         viewModelScope.launch {
             settingsRepository.removeProviderConfig(id)
-            runCatching { runtime.piKernelBridge.clearProviderCredential(id) }
+            runCatchingPreservingCancellation { runtime.piKernelBridge.clearProviderCredential(id) }
             captureAnalyticsEvent(event = "provider removed")
         }
     }
@@ -2712,7 +2712,7 @@ class AetherViewModel(
             )
         }
         providerAuthJob = viewModelScope.launch {
-            runCatching {
+            runCatchingPreservingCancellation {
                 runtime.piKernelBridge.loginProvider(
                     providerConfigId = providerConfigId,
                     providerId = normalizedProviderId,
@@ -2787,7 +2787,7 @@ class AetherViewModel(
                     }
                 },
                 onFailure = { throwable ->
-                    if (throwable is CancellationException) return@fold
+                    if (throwable is CancellationException) throw throwable
                     _uiState.update { current ->
                         if (
                             current.providerAuthState.providerId != normalizedProviderId ||
@@ -2816,7 +2816,7 @@ class AetherViewModel(
         cancelled: Boolean = false,
     ) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingPreservingCancellation {
                 runtime.piKernelBridge.submitAuthPrompt(
                     promptId = promptId,
                     value = value,
@@ -3134,7 +3134,7 @@ class AetherViewModel(
 
     fun openHostedApp(appId: String) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingPreservingCancellation {
                 runtime.hostedApps.invoke("open", JSONObject().put("id", appId))
             }.onFailure { failure ->
                 emitTransientMessage(UiText.Raw(failure.userFacingMessage()))
@@ -3144,7 +3144,7 @@ class AetherViewModel(
 
     fun pinHostedApp(appId: String) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingPreservingCancellation {
                 val result = runtime.hostedApps.invoke("pin", JSONObject().put("id", appId))
                 if (result.optBoolean("requested")) {
                     emitTransientMessage(uiString(R.string.settings_hosted_app_pin_requested))
@@ -3164,7 +3164,7 @@ class AetherViewModel(
 
     fun uninstallHostedApp(appId: String) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingPreservingCancellation {
                 runtime.hostedApps.uninstall(appId)
                 emitTransientMessage(uiString(R.string.settings_hosted_app_removed))
             }.onFailure { failure ->
@@ -3177,7 +3177,7 @@ class AetherViewModel(
         runtime.hostedApps.setHostingEnabled(enabled)
     }
 
-    private suspend fun refreshPiExtensionState(loadCatalog: Boolean) {
+    internal suspend fun refreshPiExtensionState(loadCatalog: Boolean) {
         refreshInstalledPiExtensions()
         if (loadCatalog) refreshPiExtensionCatalog(force = true)
     }
@@ -4157,7 +4157,7 @@ class AetherViewModel(
         return current ?: JSONObject.NULL
     }
 
-    private fun buildAetherExtensionHostState(
+    internal fun buildAetherExtensionHostState(
         snapshot: AetherUiState,
         rootKey: String? = null,
     ): JSONObject {
@@ -4495,1240 +4495,6 @@ class AetherViewModel(
         }
     }
 
-    private fun handleTurnEvent(
-        event: SessionTurnEvent,
-    ) {
-        captureTurnCompleted(event)
-        val isSuccessfulAssistantReply = event.outcome == SessionTurnOutcome.Success
-        if (
-            shouldMarkOnboardingCompleted(
-                settings = _uiState.value.settings,
-                isSuccessfulAssistantReply = isSuccessfulAssistantReply,
-            )
-        ) {
-            viewModelScope.launch {
-                settingsRepository.updateOnboardingCompletedVersion(CurrentOnboardingVersion)
-            }
-        }
-        if (
-            shouldRevealFollowUpTourCard(
-                isAwaitingFollowUpTour = _uiState.value.awaitingFollowUpTour,
-                isSuccessfulAssistantReply = isSuccessfulAssistantReply,
-            )
-        ) {
-            scheduleFollowUpTourAfterFirstReply()
-        }
-        _uiState.update { current ->
-            val unviewedCompletedSessionIds = when {
-                event.sessionId == current.currentSessionId -> current.unviewedCompletedSessionIds - event.sessionId
-                event.outcome != SessionTurnOutcome.Neutral -> current.unviewedCompletedSessionIds + event.sessionId
-                else -> current.unviewedCompletedSessionIds
-            }
-            current.copy(unviewedCompletedSessionIds = unviewedCompletedSessionIds)
-        }
-        if ("turn_complete" in aetherAppExtensionManager.state.value.snapshot.eventNames) {
-            aetherAppExtensionManager.emitEvent(
-                event = "turn_complete",
-                data = JSONObject()
-                    .put("session_id", event.sessionId)
-                    .put("outcome", event.outcome.name.lowercase()),
-                context = buildAetherExtensionHostState(_uiState.value),
-            )
-        }
-    }
-
-    private suspend fun buildPendingDraftAttachment(
-        uri: Uri,
-    ): ChatAttachment? {
-        val metadata = readAttachmentMetadata(uri) ?: return null
-        return ChatAttachment(
-            id = "attachment-${System.currentTimeMillis()}-${uri.hashCode()}",
-            uri = uri.toString(),
-            name = metadata.displayName,
-            mimeType = metadata.mimeType,
-            sizeBytes = metadata.sizeBytes,
-            kind = metadata.kind,
-            workspaceState = AttachmentWorkspaceState.Pending,
-        )
-    }
-
-    private suspend fun importDraftAttachmentToWorkspace(
-        attachment: ChatAttachment,
-        sessionId: String,
-    ) {
-        val importResult = runtimeWorkspaceFileBridge.importAttachmentToWorkspace(
-            settings = _uiState.value.settings,
-            sourceUri = Uri.parse(attachment.uri),
-            sessionId = sessionId,
-            attachmentId = attachment.id,
-            displayName = attachment.name,
-            mode = _uiState.value.settings.agentWorkspaceMode,
-            onProgress = { progress ->
-                _uiState.update { current ->
-                    val attachmentIndex = current.draftAttachments.indexOfFirst { it.id == attachment.id }
-                    if (attachmentIndex < 0) return@update current
-                    val existingAttachment = current.draftAttachments[attachmentIndex]
-                    current.copy(
-                        draftAttachments = current.draftAttachments.toMutableList().apply {
-                            set(
-                                attachmentIndex,
-                                existingAttachment.copy(
-                                    workspaceBytesCopied = progress.bytesCopied,
-                                    workspaceBytesPerSecond = progress.bytesPerSecond,
-                                )
-                            )
-                        }
-                    )
-                }
-            },
-        )
-
-        _uiState.update { current ->
-            val attachmentIndex = current.draftAttachments.indexOfFirst { it.id == attachment.id }
-            if (attachmentIndex < 0) return@update current
-
-            val existingAttachment = current.draftAttachments[attachmentIndex]
-            val updatedAttachment = importResult.fold(
-                onSuccess = { importedFile ->
-                    val resolvedMimeType = existingAttachment.mimeType.ifBlank {
-                        workspaceFileBridge.guessMimeType(importedFile.absolutePath)
-                    }
-                    existingAttachment.copy(
-                        mimeType = resolvedMimeType,
-                        sizeBytes = existingAttachment.sizeBytes ?: importedFile.bytesCopied,
-                        kind = if (resolvedMimeType.startsWith("image/")) {
-                            AttachmentKind.Image
-                        } else {
-                            AttachmentKind.File
-                        },
-                        workspacePath = importedFile.absolutePath,
-                        workspaceState = AttachmentWorkspaceState.Ready,
-                        workspaceError = "",
-                        workspaceBytesCopied = importedFile.bytesCopied,
-                        workspaceBytesPerSecond = 0L,
-                        inlineBase64 = if (
-                            resolvedMimeType.startsWith("image/") &&
-                            importedFile.inlineBytes.isNotEmpty() &&
-                            importedFile.inlineBytes.size <= MaxInlineImageAttachmentBytes
-                        ) {
-                            Base64.getEncoder().encodeToString(importedFile.inlineBytes)
-                        } else {
-                            existingAttachment.inlineBase64
-                        },
-                    )
-                },
-                onFailure = { throwable ->
-                    val inlineImageBase64 = readInlineImageAttachment(existingAttachment)
-                    if (inlineImageBase64.isNotBlank()) {
-                        existingAttachment.copy(
-                            workspacePath = "",
-                            workspaceState = AttachmentWorkspaceState.Ready,
-                            workspaceError = "",
-                            workspaceBytesPerSecond = 0L,
-                            inlineBase64 = inlineImageBase64,
-                        )
-                    } else {
-                        existingAttachment.copy(
-                            workspaceState = AttachmentWorkspaceState.Failed,
-                            workspaceError = throwable.message
-                                .orEmpty()
-                                .ifBlank { "Couldn't copy this attachment into the workspace." },
-                            workspaceBytesPerSecond = 0L,
-                        )
-                    }
-                },
-            )
-
-            current.copy(
-                draftAttachments = current.draftAttachments.toMutableList().apply {
-                    set(attachmentIndex, updatedAttachment)
-                }
-            )
-        }
-    }
-
-    private fun readInlineImageAttachment(attachment: ChatAttachment): String {
-        if (attachment.kind != AttachmentKind.Image || !attachment.mimeType.startsWith("image/")) return ""
-        if (attachment.sizeBytes?.let { it > MaxInlineImageAttachmentBytes } == true) return ""
-        return runCatching {
-            val resolver = getApplication<Application>().contentResolver
-            val bytes = resolver.openInputStream(Uri.parse(attachment.uri))?.use { input ->
-                val buffer = ByteArray(MaxInlineImageAttachmentBytes + 1)
-                var total = 0
-                while (total < buffer.size) {
-                    val read = input.read(buffer, total, buffer.size - total)
-                    if (read <= 0) break
-                    total += read
-                }
-                require(total <= MaxInlineImageAttachmentBytes) { "Image is too large to inline." }
-                buffer.copyOf(total)
-            } ?: return ""
-            Base64.getEncoder().encodeToString(bytes)
-        }.getOrDefault("")
-    }
-
-    private fun normalizeDraftAttachmentForEditing(
-        attachment: ChatAttachment,
-    ): ChatAttachment = if (
-        attachment.workspacePath.isNotBlank() ||
-        (attachment.kind == AttachmentKind.Image && attachment.inlineBase64.isNotBlank())
-    ) {
-        attachment.copy(
-            workspaceState = AttachmentWorkspaceState.Ready,
-            workspaceError = "",
-            workspaceBytesPerSecond = 0L,
-        )
-    } else {
-        attachment.copy(
-            workspaceState = AttachmentWorkspaceState.Failed,
-            workspaceError = "This attachment is missing its workspace copy. Re-upload it before sending.",
-        )
-    }
-
-    private fun readAttachmentMetadata(
-        uri: Uri,
-    ): AttachmentMetadata? {
-        val resolver = getApplication<Application>().contentResolver
-        var mimeType = resolver.getType(uri).orEmpty()
-        var displayName = uri.lastPathSegment ?: "Attachment"
-        var sizeBytes: Long? = null
-
-        resolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIndex >= 0) {
-                    displayName = cursor.getString(nameIndex) ?: displayName
-                }
-
-                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
-                    sizeBytes = cursor.getLong(sizeIndex)
-                }
-            }
-        }
-
-        if (mimeType.isBlank()) {
-            mimeType = workspaceFileBridge.guessMimeType(displayName)
-        }
-
-        return AttachmentMetadata(
-            displayName = displayName,
-            mimeType = mimeType,
-            sizeBytes = sizeBytes,
-            kind = if (mimeType.startsWith("image/")) AttachmentKind.Image else AttachmentKind.File,
-        )
-    }
-
-    private fun scheduleFollowUpTourAfterFirstReply() {
-        _uiState.update { current ->
-            current.copy(
-                awaitingFollowUpTour = false,
-                showFollowUpTourCard = true,
-            )
-        }
-        viewModelScope.launch {
-            delay(FollowUpTourAutoOpenDelayMillis)
-            _uiState.update { current ->
-                if (current.currentScreen != AppScreen.Chat) {
-                    current
-                } else {
-                    current.copy(
-                        currentScreen = AppScreen.Onboarding,
-                        isOnboardingReplay = true,
-                        onboardingStep = OnboardingStep.LocalRuntimeChoice,
-                        onboardingReturnScreen = AppScreen.Chat,
-                        awaitingFollowUpTour = false,
-                        showFollowUpTourCard = false,
-                    )
-                }
-            }
-        }
-    }
-
-    private fun persistCurrentSessionId(sessionId: String) {
-        chatStateStore.update { persisted ->
-            persisted.copy(
-                sessions = persisted.sessions.withMessagesOnlyForSession(sessionId),
-                currentSessionId = sessionId,
-            )
-        }
-    }
-
-    private suspend fun hydrateCurrentSessionMessages(persisted: PersistedChatState): PersistedChatState {
-        val currentSessionId = persisted.currentSessionId.ifBlank { DraftSessionId }
-        if (currentSessionId == DraftSessionId) return persisted
-        val currentSession = persisted.sessions.firstOrNull { it.id == currentSessionId } ?: return persisted
-        if (currentSession.messages.isNotEmpty() || currentSession.messageCount <= 0) return persisted
-        val loadedSession = runCatching {
-            withContext(Dispatchers.IO) {
-                runtime.chatRepository.getSessionWithMessages(currentSessionId)
-            }
-        }.getOrElse { throwable ->
-            if (throwable is CancellationException) throw throwable
-            diagnosticLogger.exception(
-                category = "storage",
-                event = "session_hydration_failed",
-                throwable = throwable,
-                level = "warn",
-                sessionId = currentSessionId,
-            )
-            null
-        } ?: return persisted
-        return persisted.copy(
-            sessions = replaceOrPrependSession(persisted.sessions, loadedSession),
-        )
-    }
-
-    private fun persistSessionSelection(
-        sessionId: String,
-        loadedSession: ChatSession?,
-    ) {
-        if (loadedSession == null) {
-            persistCurrentSessionId(sessionId)
-            return
-        }
-        chatStateStore.update { persisted ->
-            persisted.copy(
-                sessions = replaceOrPrependSession(persisted.sessions, loadedSession)
-                    .withMessagesOnlyForSession(sessionId),
-                currentSessionId = sessionId,
-            )
-        }
-    }
-
-    private fun replaceOrPrependSession(
-        sessions: List<ChatSession>,
-        session: ChatSession,
-    ): List<ChatSession> = if (sessions.any { it.id == session.id }) {
-        sessions.map { existing ->
-            if (existing.id == session.id) session else existing
-        }
-    } else {
-        listOf(session) + sessions
-    }
-
-    private fun List<ChatSession>.withMessagesOnlyForSession(sessionId: String): List<ChatSession> =
-        map { session ->
-            if (session.id == sessionId) {
-                session
-            } else {
-                session.copy(messages = emptyList())
-            }
-        }
-
-    private fun replacePersistedChats(
-        sessions: List<ChatSession>,
-        currentSessionId: String,
-    ) {
-        chatStateStore.update { persisted ->
-            persisted.copy(
-                sessions = sessions,
-                currentSessionId = currentSessionId,
-            )
-        }
-    }
-
-    private fun persistSessionSnapshot(
-        session: ChatSession,
-        currentSessionId: String? = null,
-        moveToFront: Boolean = false,
-    ) {
-        chatStateStore.update { persisted ->
-            val currentIndex = persisted.sessions.indexOfFirst { it.id == session.id }
-            val updatedSessions = persisted.sessions.toMutableList().apply {
-                if (currentIndex >= 0) {
-                    removeAt(currentIndex)
-                }
-                val insertIndex = when {
-                    moveToFront -> 0
-                    currentIndex >= 0 -> currentIndex.coerceAtMost(size)
-                    else -> 0
-                }
-                add(insertIndex, session)
-            }
-            persisted.copy(
-                sessions = updatedSessions,
-                currentSessionId = currentSessionId ?: persisted.currentSessionId,
-            )
-        }
-    }
-
-    private suspend fun persistSessionSnapshotAndFlush(
-        session: ChatSession,
-        moveToFront: Boolean = false,
-        currentSessionId: String? = null,
-    ) {
-        chatStateStore.updateAndFlush { persisted ->
-            val currentIndex = persisted.sessions.indexOfFirst { it.id == session.id }
-            val updatedSessions = persisted.sessions.toMutableList().apply {
-                if (currentIndex >= 0) {
-                    removeAt(currentIndex)
-                }
-                val insertIndex = when {
-                    moveToFront -> 0
-                    currentIndex >= 0 -> currentIndex.coerceAtMost(size)
-                    else -> 0
-                }
-                add(insertIndex, session)
-            }
-            persisted.copy(
-                sessions = updatedSessions,
-                currentSessionId = currentSessionId ?: persisted.currentSessionId,
-            )
-        }
-    }
-
-    private fun persistSessionMutation(
-        sessionId: String,
-        transform: (ChatSession) -> ChatSession?,
-    ) {
-        chatStateStore.update { persisted ->
-            val sessionIndex = persisted.sessions.indexOfFirst { it.id == sessionId }
-            if (sessionIndex < 0) return@update persisted
-            val updatedSession = transform(persisted.sessions[sessionIndex]) ?: return@update persisted
-            val updatedSessions = persisted.sessions.toMutableList().apply {
-                set(sessionIndex, updatedSession)
-            }
-            persisted.copy(sessions = updatedSessions)
-        }
-    }
-
-    private suspend fun persistDeleteSession(
-        sessionId: String,
-        sharedWorkspaceFilePaths: Collection<String> = emptyList(),
-    ) {
-        val agentSession = runCatching {
-            runtime.chatRepository.getAgentSessionMetadata(sessionId)
-        }.getOrNull()
-        runCatching {
-            runtime.piKernelBridge.closeSession(
-                sessionId = sessionId,
-                sessionFile = agentSession?.jsonlPath.orEmpty(),
-                deleteFile = true,
-            )
-        }.onFailure { throwable ->
-            diagnosticLogger.exception(
-                category = "pi_bridge",
-                event = "close_deleted_session_failed",
-                throwable = throwable,
-                level = "warn",
-                sessionId = sessionId,
-            )
-        }
-        val unreferencedSharedWorkspaceFilePaths = sharedWorkspaceFilePaths
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .distinct()
-        chatStateStore.updateAndFlush(
-            writeIntent = PersistedChatWriteIntent.DeleteSession,
-        ) { persisted ->
-            val updatedSessions = persisted.sessions.filterNot { it.id == sessionId }
-            persisted.copy(
-                sessions = updatedSessions,
-                currentSessionId = if (persisted.currentSessionId == sessionId) {
-                    DraftSessionId
-                } else {
-                    persisted.currentSessionId
-                },
-            )
-        }
-        scheduleSessionRuntimeDataCleanup(
-            sessionIds = listOf(sessionId),
-            sharedWorkspaceFilePaths = unreferencedSharedWorkspaceFilePaths,
-            mode = _uiState.value.settings.agentWorkspaceMode,
-        )
-    }
-
-    private fun scheduleSessionRuntimeDataCleanup(
-        sessionIds: Collection<String>,
-        sharedWorkspaceFilePaths: Collection<String>,
-        mode: AgentWorkspaceMode,
-    ) {
-        val cleanupSessionIds = sessionIds
-            .filter { it.isNotBlank() && it != DraftSessionId }
-            .distinct()
-        val sharedWorkspaceFileCount = sharedWorkspaceFilePaths.distinct().size
-        if (cleanupSessionIds.isEmpty() && sharedWorkspaceFileCount == 0) return
-
-        viewModelScope.launch {
-            workspaceFileBridge.deleteSessionsRuntimeData(
-                sessionIds = cleanupSessionIds,
-                sharedWorkspaceFilePaths = sharedWorkspaceFilePaths,
-            )
-                .onSuccess {
-                    diagnosticLogger.event(
-                        category = "storage",
-                        event = "deleted_session_runtime_cleanup_completed",
-                        sessionId = cleanupSessionIds.singleOrNull(),
-                        details = mapOf(
-                            "session_count" to cleanupSessionIds.size,
-                            "shared_workspace_file_count" to sharedWorkspaceFileCount,
-                            "settings_workspace_mode" to mode.storageValue,
-                        ),
-                    )
-                }
-                .onFailure { throwable ->
-                    diagnosticLogger.exception(
-                        category = "storage",
-                        event = "deleted_session_runtime_cleanup_failed",
-                        throwable = throwable,
-                        level = "warn",
-                        sessionId = cleanupSessionIds.singleOrNull(),
-                        details = mapOf(
-                            "session_count" to cleanupSessionIds.size,
-                            "shared_workspace_file_count" to sharedWorkspaceFileCount,
-                            "settings_workspace_mode" to mode.storageValue,
-                        ),
-                    )
-                }
-        }
-    }
-
-    private fun persistPrunedSessionSelections(
-        enabledSkillIds: Set<String>,
-        enabledMcpServerIds: Set<String>,
-    ) {
-        chatStateStore.update { persisted ->
-            persisted.copy(
-                sessions = persisted.sessions.map { session ->
-                    val selectedSkillIds = session.selectedSkillIds.filter(enabledSkillIds::contains)
-                    val activeSkills = session.activeSkills.filter { activeSkill ->
-                        selectedSkillIds.contains(activeSkill.skillId)
-                    }
-                    val activeMcpServerIds = session.activeMcpServerIds.filter(enabledMcpServerIds::contains)
-                    if (
-                        selectedSkillIds == session.selectedSkillIds &&
-                        activeSkills == session.activeSkills &&
-                        activeMcpServerIds == session.activeMcpServerIds
-                    ) {
-                        session
-                    } else {
-                        session.copy(
-                            selectedSkillIds = selectedSkillIds,
-                            activeSkills = activeSkills,
-                            activeMcpServerIds = activeMcpServerIds,
-                        )
-                    }
-                }
-            )
-        }
-    }
-
-    private fun buildAnalyticsTurnRequest(
-        snapshot: AetherUiState,
-        sessionId: String,
-        userMessage: ChatMessage,
-    ): SessionTurnRequest? {
-        val session = snapshot.sessions.firstOrNull { it.id == sessionId } ?: return null
-        return SessionTurnRequest(
-            sessionId = sessionId,
-            settings = resolveModelSettings(
-                baseSettings = snapshot.settings,
-                providerConfigs = snapshot.providerConfigs,
-                preferredModelKey = session.selectedModelKey,
-                fallbackModelKey = resolveDefaultChatModelKey(snapshot.settings, snapshot.providerConfigs),
-            ),
-            requestMessages = session.messages + userMessage,
-            selectedSkillIds = session.selectedSkillIds,
-            activeSkills = session.activeSkills,
-            activeMcpServerIds = session.activeMcpServerIds,
-            agentModeEnabled = session.agentModeEnabled,
-            chromeEnabled = session.chromeEnabled,
-            providerConfigs = snapshot.providerConfigs,
-        )
-    }
-
-    private fun captureMessageSent(
-        request: SessionTurnRequest,
-        attachments: List<ChatAttachment>,
-        isEdit: Boolean,
-        submissionType: String,
-    ) {
-        val modelProperties = modelUsageProperties(request, source = "message")
-        captureAnalyticsEvent(
-            event = "message sent",
-            properties = mapOf(
-                "has_attachments" to attachments.isNotEmpty(),
-                "attachment_count" to attachments.size,
-                "agent_mode_enabled" to request.agentModeEnabled,
-                "skill_count" to request.selectedSkillIds.size,
-                "mcp_server_count" to request.activeMcpServerIds.size,
-                "is_edit" to isEdit,
-                "submission_type" to submissionType,
-            ) + modelProperties,
-        )
-        captureAnalyticsEvent(
-            event = "model used",
-            properties = modelProperties + mapOf(
-                "has_attachments" to attachments.isNotEmpty(),
-                "attachment_count" to attachments.size,
-                "is_edit" to isEdit,
-                "submission_type" to submissionType,
-            ),
-        )
-        captureAgentModeStarted(
-            request = request,
-            isEdit = isEdit,
-            submissionType = submissionType,
-        )
-    }
-
-    private fun captureTurnCompleted(event: SessionTurnEvent) {
-        val tokenProperties = tokenUsageAnalyticsProperties(event)
-        captureAnalyticsEvent(
-            event = "conversation turn completed",
-            properties = mapOf(
-                "outcome" to event.outcome.name.lowercase(),
-                "tool_call_count" to event.toolCallCount,
-                "distinct_tool_count" to event.distinctToolCount,
-                "tool_names" to event.toolNames,
-                "has_tool_calls" to (event.toolCallCount > 0),
-                "duration_millis" to (event.durationMillis ?: 0L),
-            ) + tokenProperties,
-        )
-        if (event.tokenUsage != null) {
-            captureAnalyticsEvent(
-                event = "tokens used",
-                properties = tokenProperties + mapOf(
-                    "outcome" to event.outcome.name.lowercase(),
-                    "tool_call_count" to event.toolCallCount,
-                    "has_tool_calls" to (event.toolCallCount > 0),
-                    "duration_millis" to (event.durationMillis ?: 0L),
-                ),
-            )
-        }
-    }
-
-    private fun trackTermuxSetupState(
-        setupState: TermuxSetupState,
-        source: String,
-    ) {
-        if (!_uiState.value.settings.privacyPolicyAccepted) return
-        if (setupState.issue != TermuxSetupIssue.NotInstalled &&
-            lastTrackedTermuxDetectedIssue != setupState.issue
-        ) {
-            lastTrackedTermuxDetectedIssue = setupState.issue
-            captureAnalyticsEvent(
-                event = "termux detected",
-                properties = mapOf(
-                    "source" to source,
-                    "issue" to setupState.issue.name.lowercase(),
-                    "is_ready" to setupState.isReady,
-                ),
-            )
-        }
-
-        val setupSource = pendingTermuxSetupSource ?: return
-        if (!setupState.isReady) return
-        pendingTermuxSetupSource = null
-        captureAnalyticsEvent(
-            event = "termux setup completed",
-            properties = mapOf(
-                "source" to setupSource,
-                "detected_source" to source,
-                "issue" to setupState.issue.name.lowercase(),
-            ),
-        )
-    }
-
-    private fun captureAgentModeStarted(
-        request: SessionTurnRequest,
-        isEdit: Boolean,
-        submissionType: String,
-    ) {
-        if (!request.agentModeEnabled) return
-        val properties = modelUsageProperties(request, source = "agent_mode") + mapOf(
-            "authorization_enabled" to request.settings.agentModeAuthorizationEnabled,
-            "authorization_method" to request.settings.agentModeAuthorizationMethod.storageValue,
-            "is_edit" to isEdit,
-            "submission_type" to submissionType,
-        )
-        if (request.settings.agentModeAuthorizationEnabled) {
-            captureAnalyticsEvent(
-                event = "agent mode started",
-                properties = properties,
-            )
-        } else {
-            captureAnalyticsEvent(
-                event = "agent mode failed",
-                properties = properties + mapOf("reason" to "authorization_disabled"),
-            )
-        }
-    }
-
-    private fun modelUsageProperties(
-        request: SessionTurnRequest,
-        source: String,
-    ): Map<String, Any> = mapOf(
-        "model" to request.settings.modelId.trim(),
-        "provider" to com.zhousl.aether.data.PiProviderCatalog
-            .resolve(request.settings.piProviderId).displayName,
-        "provider_type" to request.settings.piProviderId,
-        "source" to source,
-        "agent_mode_enabled" to request.agentModeEnabled,
-        "skill_count" to request.selectedSkillIds.size,
-        "mcp_server_count" to request.activeMcpServerIds.size,
-    )
-
-    private fun tokenUsageAnalyticsProperties(event: SessionTurnEvent): Map<String, Any> {
-        val usage = event.tokenUsage
-        val totalTokens = usage?.totalTokens ?: 0L
-        val inputTokens = usage?.inputTokens ?: 0L
-        val outputTokens = usage?.outputTokens ?: 0L
-        val inputMessageCount = event.inputMessageCount.coerceAtLeast(0)
-        val userMessageCount = event.userMessageCount.coerceAtLeast(0)
-        return buildMap {
-            put("token_usage_source", event.tokenUsageSource)
-            put("has_token_usage", usage != null)
-            put("input_message_count", inputMessageCount)
-            put("user_message_count", userMessageCount)
-            put("llm_request_count", usage?.requestCount ?: 0)
-            put("input_tokens", inputTokens)
-            put("output_tokens", outputTokens)
-            put("total_tokens", totalTokens)
-            usage?.reasoningTokens?.let { put("reasoning_tokens", it) }
-            usage?.cachedInputTokens?.let { put("cached_input_tokens", it) }
-            usage?.cacheWriteTokens?.let { put("cache_write_tokens", it) }
-            put(
-                "average_tokens_per_input_message",
-                if (inputMessageCount > 0) totalTokens.toDouble() / inputMessageCount else 0.0,
-            )
-            put(
-                "average_input_tokens_per_input_message",
-                if (inputMessageCount > 0) inputTokens.toDouble() / inputMessageCount else 0.0,
-            )
-            put(
-                "average_tokens_per_user_message",
-                if (userMessageCount > 0) totalTokens.toDouble() / userMessageCount else 0.0,
-            )
-        }
-    }
-
-    private fun captureAnalyticsEvent(
-        event: String,
-        properties: Map<String, Any> = emptyMap(),
-    ) {
-        AetherAnalytics.capture(event = event, properties = properties)
-    }
-
-    private fun normalizeProviderConfig(
-        config: LlmProviderConfig,
-    ): LlmProviderConfig {
-        val definition = com.zhousl.aether.data.PiProviderCatalog.resolve(
-            config.piProviderId,
-        )
-        val manualModels = (config.manualModelIds.ifEmpty { listOf(config.modelId) })
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .distinct()
-        val cachedModels = config.cachedModels
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .distinct()
-        val availableModels = (cachedModels + manualModels)
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .distinct()
-        val normalizedModelId = config.modelId.trim()
-            .takeIf { it.isNotBlank() && availableModels.contains(it) }
-            ?: manualModels.firstOrNull()
-            ?: cachedModels.firstOrNull()
-            ?: definition.defaultModelId
-        val normalizedEnabledModels = config.enabledModelIds
-            .map(String::trim)
-            .filter { it.isNotEmpty() && availableModels.contains(it) }
-            .distinct()
-        return config.copy(
-            providerId = config.providerId.trim(),
-            name = config.name.trim().ifBlank { definition.displayName },
-            piProviderId = definition.id,
-            baseUrl = config.baseUrl.trim(),
-            modelId = normalizedModelId,
-            manualModelIds = manualModels,
-            userAgent = normalizeLlmUserAgent(config.userAgent),
-            customHeaders = config.customHeaders
-                .map { header -> header.copy(name = header.name.trim()) }
-                .filter { header ->
-                    header.name.isNotBlank() &&
-                        !header.name.equals("User-Agent", ignoreCase = true)
-                }
-                .distinctBy { header -> header.name.lowercase() },
-            providerEnvironmentVariables = config.providerEnvironmentVariables
-                .map { variable -> variable.copy(name = variable.name.trim()) }
-                .filter { variable -> variable.name.isNotBlank() }
-                .distinctBy { variable -> variable.name.uppercase() },
-            cachedModels = cachedModels,
-            enabledModelIds = normalizedEnabledModels,
-        )
-    }
-
-    private fun createSession(
-        id: String,
-        messages: List<ChatMessage>,
-        title: String? = null,
-        hasCustomTitle: Boolean = false,
-        selectedModelKey: String = "",
-        selectedSkillIds: List<String> = emptyList(),
-        activeSkills: List<ActiveSkillContext> = emptyList(),
-        activeMcpServerIds: List<String> = emptyList(),
-        agentModeEnabled: Boolean = false,
-        chromeEnabled: Boolean = false,
-    ): ChatSession {
-        val metadata = deriveSessionMetadata(messages)
-        return ChatSession(
-            id = id,
-            title = title ?: metadata.title,
-            preview = metadata.preview,
-            hasCustomTitle = hasCustomTitle,
-            messages = messages,
-            selectedModelKey = selectedModelKey,
-            selectedSkillIds = selectedSkillIds,
-            activeSkills = activeSkills,
-            activeMcpServerIds = activeMcpServerIds,
-            agentModeEnabled = agentModeEnabled,
-            chromeEnabled = chromeEnabled,
-        )
-    }
-
-    private fun ChatSession.withMessages(messages: List<ChatMessage>): ChatSession {
-        val syncedMessages = syncActiveBranches(messages)
-        val metadata = deriveSessionMetadata(syncedMessages)
-        return copy(
-            title = if (hasCustomTitle) title else metadata.title,
-            preview = metadata.preview,
-            messages = syncedMessages,
-            messageCount = syncedMessages.size,
-            lastMessageAtMillis = syncedMessages.maxOfOrNull { it.createdAtMillis },
-        )
-    }
-
-    private suspend fun resolveSelectedActiveSkills(
-        selectedSkillIds: List<String>,
-        existingActiveSkills: List<ActiveSkillContext>,
-    ): List<ActiveSkillContext> {
-        if (selectedSkillIds.isEmpty()) return emptyList()
-        val installedSkillsById = _uiState.value.installedSkills
-            .filter { it.isEnabled }
-            .associateBy { it.id }
-        return buildList {
-            selectedSkillIds.distinct().forEach { skillId ->
-                val installedSkill = installedSkillsById[skillId] ?: return@forEach
-                val refreshedSkill = skillManager.buildActiveSkillContext(installedSkill)
-                    .getOrElse { return@forEach }
-                add(refreshedSkill)
-            }
-        }
-    }
-
-    private fun upsertActiveSkillContext(
-        activeSkills: List<ActiveSkillContext>,
-        activeSkill: ActiveSkillContext,
-    ): List<ActiveSkillContext> {
-        val existingIndex = activeSkills.indexOfFirst { it.skillId == activeSkill.skillId }
-        if (existingIndex < 0) return activeSkills + activeSkill
-        return activeSkills.toMutableList().apply {
-            set(existingIndex, activeSkill)
-        }
-    }
-
-
-    private fun setSessionSelectedSkillIds(
-        sessionId: String,
-        selectedSkillIds: List<String>,
-    ) {
-        updateSession(sessionId) { session ->
-            val activeSkills = session.activeSkills.filter { activeSkill ->
-                selectedSkillIds.contains(activeSkill.skillId)
-            }
-            if (
-                session.selectedSkillIds == selectedSkillIds &&
-                session.activeSkills == activeSkills
-            ) {
-                null
-            } else {
-                session.copy(
-                    selectedSkillIds = selectedSkillIds,
-                    activeSkills = activeSkills,
-                )
-            }
-        }
-    }
-
-    private fun setSessionActiveSkills(
-        sessionId: String,
-        activeSkills: List<ActiveSkillContext>,
-    ) {
-        updateSession(sessionId) { session ->
-            if (session.activeSkills == activeSkills) {
-                null
-            } else {
-                session.copy(activeSkills = activeSkills)
-            }
-        }
-    }
-
-
-    private fun updateSession(
-        sessionId: String,
-        transform: (ChatSession) -> ChatSession?,
-    ) {
-        var didUpdate = false
-        _uiState.update { current ->
-            val sessionIndex = current.sessions.indexOfFirst { it.id == sessionId }
-            if (sessionIndex < 0) return@update current
-            val updatedSessions = current.sessions.toMutableList()
-            val session = updatedSessions.removeAt(sessionIndex)
-            val updatedSession = transform(session)
-            if (updatedSession == null) {
-                updatedSessions.add(sessionIndex, session)
-                current
-            } else {
-                didUpdate = true
-                updatedSessions.add(
-                    sessionIndex.coerceAtMost(updatedSessions.size),
-                    updatedSession,
-                )
-                current.copy(sessions = updatedSessions)
-            }
-        }
-        if (didUpdate) {
-            persistSessionMutation(sessionId, transform)
-        }
-    }
-
-
-    private fun updateOrderedSelection(
-        currentSelection: List<String>,
-        id: String,
-        selected: Boolean,
-    ): List<String> = when {
-        selected && currentSelection.contains(id) -> currentSelection
-        selected -> currentSelection + id
-        else -> currentSelection.filterNot { it == id }
-    }
-
-    private fun deriveSessionMetadata(messages: List<ChatMessage>): SessionMetadata {
-        val visibleMessages = messages.filter { it.displayKind != MessageDisplayKind.HiddenContext }
-        val title = messages
-            .firstOrNull { it.author == MessageAuthor.User && it.displayKind == MessageDisplayKind.Standard }
-            ?.summaryText()
-            .orEmpty()
-            .ifBlank { "New chat" }
-            .take(36)
-
-        val preview = visibleMessages
-            .lastOrNull()
-            ?.summaryText()
-            .orEmpty()
-            .ifBlank { "No messages yet." }
-            .take(96)
-
-        return SessionMetadata(title = title, preview = preview)
-    }
-
-    private fun generateSessionTitle(
-        sessionId: String,
-        seedMessage: ChatMessage,
-        settings: AppSettings,
-    ) {
-        if (settings.defaultTitleModelKey == com.zhousl.aether.data.DisabledAuxiliaryModelKey) return
-        if (!settings.isProviderSetupValid()) {
-            return
-        }
-
-        val titleInput = buildTitleGenerationInput(seedMessage)
-        if (titleInput.isBlank()) return
-
-        viewModelScope.launch {
-            val providerConfigs = _uiState.value.providerConfigs
-            val titleSettings = resolveModelSettings(
-                baseSettings = settings,
-                providerConfigs = providerConfigs,
-                preferredModelKey = resolveDefaultTitleModelKey(settings, providerConfigs),
-                fallbackModelKey = resolveDefaultChatModelKey(settings, providerConfigs),
-            )
-            val modelKey = thinkingCatalogKey(titleSettings.piProviderId, titleSettings.modelId)
-            val thinkingLevelMap = _uiState.value.thinkingLevelClampsByProviderModel[modelKey].orEmpty()
-            val isReasoningModel = modelKey in _uiState.value.reasoningModels
-            val titleReasoningEffort = lowestAvailableReasoningEffort(
-                _uiState.value.thinkingLevelsByProviderModel[modelKey],
-                thinkingLevelMap,
-            )
-            val title = piCompletionClient.completeOnce(
-                settings = titleReasoningEffort?.let { titleSettings.copy(reasoningEffort = it) } ?: titleSettings,
-                systemPrompt = SessionTitleSystemPrompt,
-                messages = listOf(
-                    LlmMessage(
-                        role = "user",
-                        contentParts = listOf(LlmTextPart(titleInput)),
-                    )
-                ),
-                disableReasoning = false,
-                omitReasoningEffort = titleReasoningEffort == null,
-                thinkingLevelMap = thinkingLevelMap,
-                isReasoningModel = isReasoningModel,
-                modelsDevThinkingLevels = _uiState.value.thinkingLevelsByProviderModel[modelKey],
-                modelsDevLimits = _uiState.value.modelLimitsByProviderModel[modelKey],
-            ).getOrNull()
-                ?.assistantText
-                ?.sanitizeGeneratedSessionTitle()
-                .orEmpty()
-
-            if (title.isBlank()) return@launch
-
-            updateSession(sessionId) { session ->
-                val firstUserMessage = session.messages.firstOrNull { it.author == MessageAuthor.User }
-                if (firstUserMessage?.id != seedMessage.id) {
-                    null
-                } else {
-                    session.copy(
-                        title = title,
-                        hasCustomTitle = true,
-                    )
-                }
-            }
-        }
-    }
-
-    private fun buildTitleGenerationInput(
-        message: ChatMessage,
-    ): String = buildString {
-        val text = message.text.trim()
-        if (text.isNotBlank()) {
-            appendLine("First user message:")
-            appendLine(text)
-        }
-        if (message.attachments.isNotEmpty()) {
-            if (isNotEmpty()) appendLine()
-            appendLine("Attachments:")
-            message.attachments.forEach { attachment ->
-                appendLine("- ${attachment.name}")
-            }
-        }
-    }.trim()
-
-    private fun isCompactCommand(content: String): Boolean =
-        content.trim().equals(CompactCommand, ignoreCase = true)
-
-    private fun compactCurrentSession(snapshot: AetherUiState) {
-        compactSession(snapshot.currentSessionId, manual = true, snapshot = snapshot)
-    }
-
-    private fun compactSession(
-        sessionId: String,
-        manual: Boolean,
-        snapshot: AetherUiState = _uiState.value,
-    ) {
-        if ((manual && snapshot.editingSessionId != null) || snapshot.editingSessionId == sessionId) {
-            if (!manual) return
-            emitTransientMessage(uiString(R.string.message_finish_editing_before_compacting))
-            return
-        }
-        if (sessionId == DraftSessionId) {
-            if (!manual) return
-            emitTransientMessage(uiString(R.string.message_no_conversation_to_compact))
-            return
-        }
-        if (sessionExecutionManager.isSessionRunning(sessionId)) {
-            if (!manual) return
-            emitTransientMessage(uiString(R.string.message_pause_before_compacting))
-            return
-        }
-        if (snapshot.compactingSessionId != null) return
-        val session = snapshot.sessions.firstOrNull { it.id == sessionId }
-        if (session == null || session.messages.size < 2) {
-            if (!manual) return
-            emitTransientMessage(uiString(R.string.message_not_enough_conversation_to_compact))
-            return
-        }
-        _uiState.update { current ->
-            if (manual) {
-                current.copy(
-                    draftInput = "",
-                    draftAttachments = emptyList(),
-                    draftWorkspaceId = null,
-                    editingSessionId = null,
-                    editingMessageId = null,
-                    showStarterPromptHint = false,
-                    compactingSessionId = sessionId,
-                )
-            } else {
-                current.copy(compactingSessionId = sessionId)
-            }
-        }
-
-        viewModelScope.launch {
-            try {
-                val metadata = runtime.chatRepository.getAgentSessionMetadata(sessionId)
-                val settings = snapshot.settings
-                val termuxWorkspaceDirectory = workspaceFileBridge.workspaceDirectory(
-                    sessionId,
-                    settings.agentWorkspaceMode,
-                )
-                piKernelBridge.compactSession(
-                    sessionId = sessionId,
-                    sessionPayload = JSONObject().apply {
-                        put("session_file", metadata?.jsonlPath.orEmpty())
-                        put("workspace_directory", runtime.runtimeRouter.alpineWorkspaceDirectory())
-                        put("termux_workspace_directory", termuxWorkspaceDirectory)
-                        put("runtime", metadata?.runtime ?: settings.defaultRuntimeId?.storageValue.orEmpty())
-                        put("platform", "android")
-                        put("model_config", settings.toCatalogPiModelConfig().toJson())
-                        put("system_prompt", "")
-                        put("host_tools", JSONArray())
-                    },
-                )
-                val now = System.currentTimeMillis()
-                val compactedMessages = session.messages + ChatMessage(
-                    id = "compact-status-$now",
-                    author = MessageAuthor.Agent,
-                    text = "Context compacted",
-                    createdAtMillis = now,
-                    assistantActionsHidden = true,
-                    displayKind = MessageDisplayKind.CompactStatus,
-                )
-                val updatedSession = session.withMessages(compactedMessages)
-                _uiState.update { current ->
-                    val sessionIndex = current.sessions.indexOfFirst { it.id == sessionId }
-                    if (sessionIndex < 0) return@update current
-                    val updatedSessions = current.sessions.toMutableList().apply {
-                        set(sessionIndex, updatedSession)
-                    }
-                    current.copy(sessions = updatedSessions)
-                }
-                persistSessionSnapshot(updatedSession, currentSessionId = sessionId)
-            } catch (throwable: Throwable) {
-                if (throwable is CancellationException) throw throwable
-                emitTransientMessage(uiString(R.string.message_compaction_failed, throwable.userFacingMessage()))
-            } finally {
-                _uiState.update { current ->
-                    if (current.compactingSessionId == sessionId) {
-                        current.copy(compactingSessionId = null)
-                    } else {
-                        current
-                    }
-                }
-            }
-        }
-    }
-
-    private fun String.sanitizeGeneratedSessionTitle(): String =
-        lineSequence()
-            .map { line ->
-                line.trim()
-                    .removePrefix("Title:")
-                    .removePrefix("title:")
-                    .trim()
-                    .trim('"', '\'', '`')
-            }
-            .firstOrNull { it.isNotBlank() }
-            .orEmpty()
-            .trimEnd('.', '!', '?')
-            .take(36)
-
-    private fun ensureDraftWorkspaceId(): String {
-        val snapshot = _uiState.value
-        return snapshot.editingSessionId ?: when {
-            snapshot.currentSessionId != DraftSessionId -> snapshot.currentSessionId
-            !snapshot.draftWorkspaceId.isNullOrBlank() -> snapshot.draftWorkspaceId.orEmpty()
-            else -> {
-                val generatedId = "session-${System.currentTimeMillis()}"
-                _uiState.update { current ->
-                    if (current.currentSessionId == DraftSessionId && current.draftWorkspaceId.isNullOrBlank()) {
-                        current.copy(draftWorkspaceId = generatedId)
-                    } else {
-                        current
-                    }
-                }
-                _uiState.value.draftWorkspaceId ?: generatedId
-            }
-        }
-    }
-
-    private fun ChatMessage.summaryText(): String {
-        if (displayKind == MessageDisplayKind.CompactStatus) return text.ifBlank { "Context compacted" }
-        val textSummary = text.trim()
-        if (textSummary.isNotBlank()) return textSummary
-        reasoningTrace?.let { trace ->
-            trace.chunks.lastOrNull { it.detail.isNotBlank() || it.title.isNotBlank() }?.let { chunk ->
-                return chunk.detail.ifBlank { chunk.title }
-            }
-            return if (trace.toolInvocations.isNotEmpty()) {
-                "Thought and used ${trace.toolInvocations.size} tools"
-            } else {
-                "Thought"
-            }
-        }
-        if (toolInvocations.isNotEmpty()) {
-            return if (toolInvocations.size == 1) {
-                when (toolInvocations.first().toolName.lowercase()) {
-                    "bash" -> "Ran bash command"
-                    else -> "Used ${toolInvocations.first().toolName}"
-                }
-            } else {
-                "Used ${toolInvocations.size} tools"
-            }
-        }
-        if (attachments.isEmpty()) return "Empty message"
-        if (attachments.size == 1) return attachments.first().name
-        return "${attachments.size} attachments"
-    }
-
-    private fun List<ChatMessage>.resolveConversationTrimIndex(
-        targetIndex: Int,
-    ): Int {
-        val targetMessage = getOrNull(targetIndex) ?: return targetIndex
-        val responseGroupId = targetMessage.responseGroupId
-        if (
-            targetMessage.author != MessageAuthor.Agent ||
-            responseGroupId.isNullOrBlank()
-        ) {
-            return targetIndex
-        }
-        if (responseGroupId.isNullOrBlank()) {
-            return resolveLegacyAssistantGroupStartIndex(targetIndex)
-        }
-        val groupStartIndex = indexOfFirst { message ->
-            message.author == MessageAuthor.Agent && message.responseGroupId == responseGroupId
-        }
-        return if (groupStartIndex >= 0) groupStartIndex else targetIndex
-    }
-
-    private fun List<ChatMessage>.resolveLegacyAssistantGroupStartIndex(
-        targetIndex: Int,
-    ): Int {
-        val targetMessage = getOrNull(targetIndex) ?: return targetIndex
-        if (targetMessage.author != MessageAuthor.Agent) return targetIndex
-        var groupStartIndex = targetIndex
-        var expectedCreatedAtMillis = targetMessage.createdAtMillis
-        while (groupStartIndex > 0) {
-            val previous = this[groupStartIndex - 1]
-            if (
-                previous.author != MessageAuthor.Agent ||
-                !previous.responseGroupId.isNullOrBlank() ||
-                previous.createdAtMillis != expectedCreatedAtMillis - 1
-            ) {
-                break
-            }
-            groupStartIndex -= 1
-            expectedCreatedAtMillis = previous.createdAtMillis
-        }
-        return groupStartIndex
-    }
-
-    private fun formatBytes(bytes: Long): String = when {
-        bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / (1024f * 1024f))
-        bytes >= 1024 -> String.format("%.1f KB", bytes / 1024f)
-        else -> "$bytes B"
-    }
-
-
     private fun performSkillInstall(
         onComplete: (Boolean) -> Unit = {},
         installBlock: suspend () -> Result<InstalledSkill>,
@@ -5783,7 +4549,7 @@ class AetherViewModel(
         viewModelScope.launch {
             val checkedAtMillis = System.currentTimeMillis()
             val result = withContext(Dispatchers.IO) {
-                runCatching {
+                runCatchingPreservingCancellation {
                     if (BuildConfig.UPDATE_CHANNEL == UpdateChannelNightly) {
                         appUpdateManager.fetchLatestNightly()
                     } else {
@@ -5832,701 +4598,23 @@ class AetherViewModel(
         }
     }
 
-    private suspend fun runDataExport(operation: suspend () -> Boolean): Boolean = try {
-        withContext(Dispatchers.IO) { operation() }
-    } catch (failure: CancellationException) {
-        throw failure
-    } catch (failure: Exception) {
-        diagnosticLogger.event(
-            category = "export",
-            event = "data_export_failed",
-            details = mapOf("error" to failure.userFacingMessage()),
-        )
-        false
-    }
-
-    private fun writeTextToUri(
-        uri: Uri,
-        text: String,
-    ): Boolean = writeExportDocument(text) { mode ->
-        getApplication<Application>().contentResolver.openOutputStream(uri, mode)
-    }
-
-    private fun readTextFromUri(uri: Uri): String =
-        getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
-            input.readBytes().toString(Charsets.UTF_8)
-        } ?: error("Unable to read the selected file.")
-
-    private fun buildDiagnosticLogText(snapshot: AetherUiState): String = buildString {
-        val logcat = readLogcatDump()
-        val diagnosticEvents = diagnosticLogger.readEventsText()
-        val lastCrash = diagnosticLogger.readLastCrashText()
-        val networkSummary = runCatching { runtime.alpineRuntime.currentNetworkDiagnosticSummary() }
-            .getOrElse { JSONObject().put("error", it.message.orEmpty()) }
-        appendLine("Aether diagnostic log")
-        appendLine("platform=android")
-        appendLine("osVersion=Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-        appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
-        appendLine("generatedAtMillis=${System.currentTimeMillis()}")
-        appendLine("versionName=${BuildConfig.VERSION_NAME}")
-        appendLine("versionCode=${BuildConfig.VERSION_CODE}")
-        appendLine("debug=${BuildConfig.DEBUG}")
-        appendLine("screen=${snapshot.currentScreen}")
-        appendLine("currentSessionId=${snapshot.currentSessionId}")
-        appendLine("sessionCount=${snapshot.sessions.size}")
-        appendLine("runningSessionCount=${snapshot.sessionExecutionStates.values.count { it.isRunning }}")
-        appendLine("piProviderId=${snapshot.settings.piProviderId}")
-        appendLine("providerConfigCount=${snapshot.providerConfigs.size}")
-        appendLine("skillCount=${snapshot.installedSkills.size}")
-        appendLine("mcpServerCount=${snapshot.mcpServers.size}")
-        appendLine("termuxReady=${snapshot.termuxSetupState.isReady}")
-        appendLine("rootReady=${snapshot.rootSetupState.isReady}")
-        appendLine("agentModeAuthorized=${snapshot.agentModeAuthorizationState.isReady}")
-        appendLine()
-        appendLine("networkSummary:")
-        appendLine(networkSummary.toString(2))
-        appendLine()
-        appendLine("settingsSummary:")
-        appendLine(buildSettingsDiagnosticSummary(snapshot).toString(2))
-        appendLine()
-        appendLine("providerConfigsSummary:")
-        appendLine(buildProviderConfigsDiagnosticSummary(snapshot).toString(2))
-        appendLine()
-        appendLine("mcpServersSummary:")
-        appendLine(buildMcpServersDiagnosticSummary(snapshot).toString(2))
-        appendLine()
-        appendLine("sessionsSummary:")
-        appendLine(buildSessionsDiagnosticSummary(snapshot).toString(2))
-        appendLine()
-        appendLine("lastCrash:")
-        appendLine(lastCrash.ifBlank { "No crash breadcrumb recorded." })
-        appendLine()
-        appendLine("diagnosticEventsJsonl:")
-        appendLine(diagnosticEvents.ifBlank { "No diagnostic events recorded." })
-        appendLine()
-        appendLine("logcatReadStatus:")
-        appendLine(logcat.toJson().toString(2))
-        appendLine()
-        appendLine("logcat:")
-        append(logcat.output.ifBlank { logcat.message.ifBlank { "No logcat output." } })
-    }
-
-    private fun buildSettingsDiagnosticSummary(snapshot: AetherUiState): JSONObject =
-        JSONObject().apply {
-            put("piProviderId", snapshot.settings.piProviderId)
-            put("modelId", snapshot.settings.modelId)
-            put("baseUrl", DiagnosticRedactor.sanitizedBaseUrl(snapshot.settings.baseUrl))
-            put("defaultChatModelKey", snapshot.settings.defaultChatModelKey)
-            put("defaultTitleModelKey", snapshot.settings.defaultTitleModelKey)
-            put("defaultSummarizingModelKey", snapshot.settings.defaultSummarizingModelKey)
-            put("defaultNamingModelKey", snapshot.settings.defaultNamingModelKey)
-            put("llmInactivityReconnectTimeoutSeconds", snapshot.settings.llmInactivityReconnectTimeoutSeconds)
-            put("keepTasksRunningInBackground", snapshot.settings.keepTasksRunningInBackground)
-            put("notifyOnTaskCompletion", snapshot.settings.notifyOnTaskCompletion)
-            put("termuxSetupCompleted", snapshot.settings.termuxSetupCompleted)
-            put("termuxSetupNoticeDismissed", snapshot.settings.termuxSetupNoticeDismissed)
-            put("privacyPolicyAccepted", snapshot.settings.privacyPolicyAccepted)
-            put("termux", JSONObject().apply {
-                put("issue", snapshot.termuxSetupState.issue.name)
-                put("isReady", snapshot.termuxSetupState.isReady)
-                put("detail", snapshot.termuxSetupState.detail)
-                put("previouslyConfigured", snapshot.termuxSetupState.previouslyConfigured)
-            })
-            put("root", JSONObject().apply {
-                put("issue", snapshot.rootSetupState.issue.name)
-                put("isReady", snapshot.rootSetupState.isReady)
-                put("detail", snapshot.rootSetupState.detail)
-                put("rootAvailable", snapshot.rootSetupState.rootAvailable)
-                put("lastUpdatedMillis", snapshot.rootSetupState.lastUpdatedMillis)
-            })
-            put("agentMode", JSONObject().apply {
-                put("authorizationEnabled", snapshot.settings.agentModeAuthorizationEnabled)
-                put("authorizationMethod", snapshot.settings.agentModeAuthorizationMethod.storageValue)
-                put("authorizationIssue", snapshot.agentModeAuthorizationState.issue.name)
-                put("authorizationReady", snapshot.agentModeAuthorizationState.isReady)
-                put("authorizationDetail", snapshot.agentModeAuthorizationState.detail)
-                put("displayActive", snapshot.agentModeDisplayState.isActive)
-                put("displayId", snapshot.agentModeDisplayState.displayId ?: JSONObject.NULL)
-                put("displayStatus", snapshot.agentModeDisplayState.status)
-                put("livePreviewActive", snapshot.agentModeDisplayState.isLivePreviewActive)
-                put("lastUpdatedMillis", snapshot.agentModeDisplayState.lastUpdatedMillis)
-            })
-        }
-
-    private fun buildProviderConfigsDiagnosticSummary(snapshot: AetherUiState): JSONArray =
-        JSONArray().apply {
-            snapshot.providerConfigs.forEach { config ->
-                put(
-                    JSONObject().apply {
-                        put("id", config.id)
-                        put("name", config.name)
-                        put("piProviderId", config.piProviderId)
-                        put("authMethod", config.authMethod.storageValue)
-                        put("baseUrl", DiagnosticRedactor.sanitizedBaseUrl(config.baseUrl))
-                        put("modelId", config.modelId)
-                        put("compatibilityMode", config.compatibilityMode)
-                        if (config.serviceTier.isNotBlank()) put("serviceTier", config.serviceTier)
-                        put("cachedModelCount", config.cachedModels.size)
-                        put("enabledModelCount", config.enabledModelIds.size)
-                        put("isEnabled", config.isEnabled)
-                    }
-                )
-            }
-        }
-
-    private fun buildMcpServersDiagnosticSummary(snapshot: AetherUiState): JSONArray =
-        JSONArray().apply {
-            snapshot.mcpServers.forEach { server ->
-                put(
-                    JSONObject().apply {
-                        put("id", server.id)
-                        put("displayName", server.displayName)
-                        put("isEnabled", server.isEnabled)
-                        put("transportType", server.transport.transportType.storageValue)
-                        put("connectTimeoutMillis", server.connectTimeoutMillis)
-                        put("requestTimeoutMillis", server.requestTimeoutMillis)
-                        when (val transport = server.transport) {
-                            is com.zhousl.aether.data.McpTransportConfig.StdIo -> {
-                                put("commandSummary", transport.command.lineSequence().firstOrNull().orEmpty().take(160))
-                                put("argumentCount", transport.arguments.size)
-                                put("workingDirectory", transport.workingDirectory)
-                                put("environmentKeyCount", transport.environment.size)
-                            }
-
-                            is com.zhousl.aether.data.McpTransportConfig.StreamableHttp -> {
-                                put("url", DiagnosticRedactor.sanitizedBaseUrl(transport.url))
-                                put("headerKeyCount", transport.headers.size)
-                            }
-                        }
-                    }
-                )
-            }
-        }
-
-    private fun buildSessionsDiagnosticSummary(snapshot: AetherUiState): JSONObject =
-        JSONObject().apply {
-            put("currentSessionId", snapshot.currentSessionId)
-            put("sessionCount", snapshot.sessions.size)
-            put(
-                "runningSessions",
-                JSONArray().apply {
-                    snapshot.sessionExecutionStates.values
-                        .filter { it.isRunning }
-                        .forEach { state ->
-                            put(
-                                JSONObject().apply {
-                                    put("sessionId", state.sessionId)
-                                    put("pendingToolCount", state.pendingToolInvocations.size)
-                                    put("pendingInputCount", state.pendingInputs.size)
-                                    put("activeTurnStartedAtMillis", state.activeTurnStartedAtMillis ?: JSONObject.NULL)
-                                    put("pendingStatusText", state.pendingStatusText)
-                                    put("pendingStatusDetail", state.pendingStatusDetail)
-                                }
-                            )
-                        }
-                },
-            )
-            put(
-                "recentSessions",
-                JSONArray().apply {
-                    snapshot.sessions
-                        .sortedByDescending { session -> session.lastMessageAtMillis ?: 0L }
-                        .take(12)
-                        .forEach { session ->
-                            put(
-                                JSONObject().apply {
-                                    put("id", session.id)
-                                    put("title", session.title)
-                                    put("messageCount", session.messageCount)
-                                    put("lastMessageAtMillis", session.lastMessageAtMillis ?: 0L)
-                                    put("selectedModelKey", session.selectedModelKey)
-                                    put("selectedSkillCount", session.selectedSkillIds.size)
-                                    put("activeMcpServerCount", session.activeMcpServerIds.size)
-                                    put("agentModeEnabled", session.agentModeEnabled)
-                                }
-                            )
-                        }
-                },
-            )
-        }
-
-    private fun readLogcatDump(): LogcatDump {
-        val pid = android.os.Process.myPid().toString()
-        val commands = listOf(
-            listOf("logcat", "-d", "-v", "threadtime", "-t", "4000", "--pid", pid),
-            listOf("logcat", "-d", "-v", "threadtime", "-t", "8000"),
-        )
-
-        commands.forEach { command ->
-            val dump = runCatching { runLogcatCommand(command) }.getOrElse { throwable ->
-                LogcatDump(
-                    command = command,
-                    success = false,
-                    exitCode = null,
-                    output = "",
-                    message = throwable.message ?: "Unable to run logcat command.",
-                )
-            }
-            if (dump.success && dump.output.isNotBlank()) {
-                return dump
-            }
-        }
-
-        return LogcatDump(
-            command = emptyList(),
-            success = false,
-            exitCode = null,
-            output = "",
-            message = "Unable to read logcat output.",
-        )
-    }
-
-    private fun runLogcatCommand(command: List<String>): LogcatDump {
-        val process = ProcessBuilder(command)
-            .redirectErrorStream(true)
-            .start()
-        val executor = Executors.newSingleThreadExecutor()
-        val outputFuture = executor.submit<String> {
-            process.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                reader.readText()
-            }
-        }
-        return try {
-            if (!process.waitFor(LogcatReadTimeoutSeconds, TimeUnit.SECONDS)) {
-                process.destroy()
-                LogcatDump(
-                    command = command,
-                    success = false,
-                    exitCode = null,
-                    output = runCatching { outputFuture.get(500, TimeUnit.MILLISECONDS) }.getOrDefault(""),
-                    message = "Logcat command timed out.",
-                )
-            } else {
-                val output = outputFuture.get(1, TimeUnit.SECONDS)
-                val exitCode = process.exitValue()
-                LogcatDump(
-                    command = command,
-                    success = exitCode == 0 && output.isNotBlank(),
-                    exitCode = exitCode,
-                    output = output,
-                    message = when {
-                        exitCode != 0 -> "Logcat command exited with code $exitCode."
-                        output.isBlank() -> "Logcat command returned no output."
-                        else -> ""
-                    },
-                )
-            }
-        } finally {
-            executor.shutdownNow()
-        }
-    }
-
-    private suspend fun buildFullAppExportJson(
-        snapshot: AetherUiState,
-        sessions: List<ChatSession>,
-    ): JSONObject {
-        val piSessions = JSONArray()
-        sessions.forEach { session ->
-            runCatching { piKernelBridge.exportSessionJsonl(session.id) }
-                .getOrNull()
-                ?.let { exported ->
-                    val path = exported.optString("exported_path")
-                    val jsonl = path.takeIf(String::isNotBlank)
-                        ?.let { filePath -> runCatching { runtime.alpineRuntime.resolveGuestPath(filePath).readText(Charsets.UTF_8) }.getOrNull() }
-                    piSessions.put(JSONObject().apply {
-                        put("sessionId", session.id)
-                        put("jsonlPath", path)
-                        put("jsonl", jsonl ?: "")
-                    })
-                }
-        }
-        return JSONObject().apply {
-            put("schemaVersion", 3)
-            put("exportType", "app")
-            put("exportedAtMillis", System.currentTimeMillis())
-            put("settings", snapshot.settings.toJson())
-            put("providerConfigs", JSONArray(serializeProviderConfigs(snapshot.providerConfigs)))
-            put(
-                "sessions",
-                JSONArray().apply {
-                    sessions.forEach { session ->
-                        put(session.copy(activeSkills = emptyList()).toJson())
-                    }
-                },
-            )
-            put("currentSessionId", snapshot.currentSessionId)
-            put("skillBundles", skillManager.exportSkillBundles(snapshot.installedSkills))
-            put("piSessions", piSessions)
-            put("extensionArchive", piExtensionManager.exportArchive())
-        }
-    }
-
-    private fun parseFullAppImport(
-        json: JSONObject,
-        installedSkills: List<InstalledSkill>,
-    ): ImportedAppData {
-        val sessions = sanitizeImportedSessions(
-            sessions = parseChatSessions(json.optJSONArray("sessions")?.toString().orEmpty()),
-            installedSkillIds = installedSkills.map { it.id }.toSet(),
-        )
-        val piSessions = buildMap {
-            val entries = json.optJSONArray("piSessions") ?: JSONArray()
-            for (index in 0 until entries.length()) {
-                val item = entries.optJSONObject(index) ?: continue
-                val id = item.optString("sessionId").trim()
-                val jsonl = item.optString("jsonl")
-                if (id.isNotBlank() && jsonl.isNotBlank()) put(id, jsonl)
-            }
-        }
-        return ImportedAppData(
-            settings = parseImportedSettings(json.optJSONObject("settings")),
-            providerConfigs = parseProviderConfigs(json.optJSONArray("providerConfigs")?.toString().orEmpty()),
-            sessions = sessions,
-            currentSessionId = json.optString("currentSessionId")
-                .takeIf { id -> id == DraftSessionId || sessions.any { it.id == id } }
-                ?: DraftSessionId,
-            installedSkills = installedSkills,
-            mcpServers = emptyList(),
-            piSessions = piSessions,
-        )
-    }
-
-    private fun sanitizeImportedSessions(
-        sessions: List<ChatSession>,
-        installedSkillIds: Set<String>,
-    ): List<ChatSession> =
-        sessions.map { session ->
-            session.copy(
-                selectedSkillIds = session.selectedSkillIds.filter(installedSkillIds::contains),
-                activeSkills = emptyList(),
-                activeMcpServerIds = emptyList(),
-            )
-        }
-
-    private fun AppSettings.toJson(): JSONObject = JSONObject().apply {
-        put("piProviderId", piProviderId)
-        put("providerConfigId", providerConfigId)
-        put("providerAuthMethod", providerAuthMethod.storageValue)
-        put("apiKey", apiKey)
-        put("oauthCredentialJson", oauthCredentialJson)
-        put(
-            "providerEnvironmentVariables",
-            JSONArray().apply {
-                providerEnvironmentVariables.forEach { variable ->
-                    put(
-                        JSONObject()
-                            .put("name", variable.name)
-                            .put("value", variable.value)
-                    )
-                }
-            },
-        )
-        put("baseUrl", baseUrl)
-        put("modelId", modelId)
-        put("serviceTier", serviceTier.trim())
-        put("userAgent", normalizeLlmUserAgent(userAgent))
-        put("customHeaders", customHeaders.toJsonArray())
-        put("reasoningEffort", reasoningEffort)
-        put("systemPrompt", systemPrompt)
-        put("llmInactivityReconnectTimeoutSeconds", llmInactivityReconnectTimeoutSeconds)
-        put("keepTasksRunningInBackground", keepTasksRunningInBackground)
-        put("notifyOnTaskCompletion", notifyOnTaskCompletion)
-        put("agentWorkspaceMode", agentWorkspaceMode.storageValue)
-        put("termuxSetupCompleted", termuxSetupCompleted)
-        put("termuxSetupNoticeDismissed", termuxSetupNoticeDismissed)
-        put(
-            "termuxEnvironmentVariables",
-            JSONArray().apply {
-                termuxEnvironmentVariables.forEach { variable ->
-                    put(
-                        JSONObject().apply {
-                            put("name", variable.name)
-                            put("value", variable.value)
-                        }
-                    )
-                }
-            },
-        )
-        put("enabledRuntimeIds", JSONArray().apply { enabledRuntimeIds.forEach { put(it.storageValue) } })
-        put("defaultRuntimeId", defaultRuntimeId?.storageValue ?: JSONObject.NULL)
-        put("alpineSetupCompleted", alpineSetupCompleted)
-        put(
-            "alpinePackageProfiles",
-            JSONArray().apply {
-                alpinePackageProfiles.values.forEach { profile ->
-                    put(
-                        JSONObject().apply {
-                            put("profileId", profile.profileId)
-                            put("installed", profile.installed)
-                            put("installedAtMillis", profile.installedAtMillis)
-                            put("lastError", profile.lastError)
-                        }
-                    )
-                }
-            },
-        )
-        put(
-            "alpineEnvironmentVariables",
-            JSONArray().apply {
-                alpineEnvironmentVariables.forEach { variable ->
-                    put(JSONObject().put("name", variable.name).put("value", variable.value))
-                }
-            },
-        )
-        put("autoCleanOldCommandHistory", autoCleanOldCommandHistory)
-        put("oldCommandHistoryRetentionHours", oldCommandHistoryRetentionHours)
-        put("phoneUseInputStrategy", phoneUseInputStrategy.storageValue)
-        put("phoneUseOutputStrategy", phoneUseOutputStrategy.storageValue)
-        put("phoneUseAllowStrategySwitch", phoneUseAllowStrategySwitch)
-        put("phoneUseVirtualDisplayEnabled", phoneUseVirtualDisplayEnabled)
-        put("agentModeDisplayOrientation", agentModeDisplayOrientation.storageValue)
-        put("agentModeAuthorizationEnabled", agentModeAuthorizationEnabled)
-        put("agentModeAuthorizationMethod", agentModeAuthorizationMethod.storageValue)
-        put("language", language.storageValue)
-        put("themeMode", themeMode.storageValue)
-        put("defaultChatModelKey", defaultChatModelKey)
-        put("defaultTitleModelKey", defaultTitleModelKey)
-        put("defaultSummarizingModelKey", defaultSummarizingModelKey)
-        put("defaultNamingModelKey", defaultNamingModelKey)
-        put("defaultCompactingModelKey", defaultCompactingModelKey)
-        put("defaultSelectedSkillIds", JSONArray(defaultSelectedSkillIds))
-        put("onboardingSeenVersion", onboardingSeenVersion)
-        put("onboardingCompletedVersion", onboardingCompletedVersion)
-        put("privacyPolicyAccepted", privacyPolicyAccepted)
-        put("lastUpdateCheckAtMillis", lastUpdateCheckAtMillis)
-    }
-
-    private fun parseImportedSettings(json: JSONObject?): AppSettings {
-        if (json == null) return AppSettings()
-        val defaults = AppSettings()
-        val importedBaseUrl = json.optString("baseUrl", defaults.baseUrl)
-        val importedPiProviderId = json.optString("piProviderId").trim().ifBlank {
-            com.zhousl.aether.data.inferLegacyPiProviderId(
-                json.optString("provider"),
-                importedBaseUrl,
-            )
-        }
-        return AppSettings(
-            piProviderId = importedPiProviderId,
-            providerConfigId = json.optString("providerConfigId"),
-            providerAuthMethod = com.zhousl.aether.data.ProviderAuthMethod.fromStorage(
-                json.optString("providerAuthMethod"),
-            ),
-            apiKey = json.optString("apiKey", defaults.apiKey),
-            oauthCredentialJson = json.optString(
-                "oauthCredentialJson",
-                defaults.oauthCredentialJson,
-            ),
-            providerEnvironmentVariables = com.zhousl.aether.data
-                .parseProviderEnvironmentVariables(
-                    json.optJSONArray("providerEnvironmentVariables"),
-                ),
-            baseUrl = importedBaseUrl,
-            modelId = json.optString("modelId", defaults.modelId),
-            userAgent = normalizeLlmUserAgent(json.optString("userAgent", defaults.userAgent)),
-            serviceTier = json.optString("serviceTier").trim(),
-            customHeaders = parseCustomHeaders(json.optJSONArray("customHeaders")),
-            reasoningEffort = normalizeReasoningEffort(
-                json.optString("reasoningEffort", defaults.reasoningEffort),
-            ),
-            systemPrompt = json.optString("systemPrompt", defaults.systemPrompt),
-            llmInactivityReconnectTimeoutSeconds = normalizeLlmInactivityReconnectTimeoutSeconds(
-                json.optInt(
-                    "llmInactivityReconnectTimeoutSeconds",
-                    defaults.llmInactivityReconnectTimeoutSeconds,
-                )
-            ),
-            keepTasksRunningInBackground = json.optBoolean(
-                "keepTasksRunningInBackground",
-                defaults.keepTasksRunningInBackground,
-            ),
-            notifyOnTaskCompletion = json.optBoolean(
-                "notifyOnTaskCompletion",
-                defaults.notifyOnTaskCompletion,
-            ),
-            agentWorkspaceMode = AgentWorkspaceMode.fromStorage(
-                json.optString("agentWorkspaceMode", defaults.agentWorkspaceMode.storageValue),
-            ),
-            termuxSetupCompleted = json.optBoolean(
-                "termuxSetupCompleted",
-                defaults.termuxSetupCompleted,
-            ),
-            termuxSetupNoticeDismissed = json.optBoolean(
-                "termuxSetupNoticeDismissed",
-                defaults.termuxSetupNoticeDismissed,
-            ),
-            termuxEnvironmentVariables = parseImportedTermuxEnvironmentVariables(
-                json.optJSONArray("termuxEnvironmentVariables")
-            ),
-            autoCleanOldCommandHistory = json.optBoolean(
-                "autoCleanOldCommandHistory",
-                defaults.autoCleanOldCommandHistory,
-            ),
-            oldCommandHistoryRetentionHours = normalizeOldCommandHistoryRetentionHours(
-                json.optInt(
-                    "oldCommandHistoryRetentionHours",
-                    defaults.oldCommandHistoryRetentionHours,
-                )
-            ),
-            enabledRuntimeIds = parseImportedRuntimeIds(json.optJSONArray("enabledRuntimeIds")),
-            defaultRuntimeId = LocalRuntimeId.fromStorage(json.optString("defaultRuntimeId")),
-            alpineSetupCompleted = json.optBoolean(
-                "alpineSetupCompleted",
-                defaults.alpineSetupCompleted,
-            ),
-            alpinePackageProfiles = parseImportedPackageProfileStates(
-                json.optJSONArray("alpinePackageProfiles")
-            ),
-            alpineEnvironmentVariables = parseImportedAlpineEnvironmentVariables(
-                json.optJSONArray("alpineEnvironmentVariables")
-            ),
-            phoneUseInputStrategy = PhoneUseInputStrategy.fromStorage(json.optString("phoneUseInputStrategy")),
-            phoneUseOutputStrategy = PhoneUseOutputStrategy.fromStorage(json.optString("phoneUseOutputStrategy")),
-            phoneUseAllowStrategySwitch = json.optBoolean("phoneUseAllowStrategySwitch", true),
-            phoneUseVirtualDisplayEnabled = json.optBoolean("phoneUseVirtualDisplayEnabled", false),
-            agentModeDisplayOrientation = AgentModeDisplayOrientation.fromStorage(json.optString("agentModeDisplayOrientation")),
-            agentModeAuthorizationEnabled = json.optBoolean(
-                "agentModeAuthorizationEnabled",
-                defaults.agentModeAuthorizationEnabled,
-            ),
-            agentModeAuthorizationMethod = AgentModeAuthorizationMethod.fromStorage(
-                json.optString("agentModeAuthorizationMethod"),
-                defaults.agentModeAuthorizationMethod,
-            ),
-            language = AppLanguage.fromStorage(
-                json.optString("language"),
-                defaults.language,
-            ),
-            themeMode = AppThemeMode.fromStorage(json.optString("themeMode")),
-            defaultChatModelKey = json.optString("defaultChatModelKey", defaults.defaultChatModelKey),
-            defaultTitleModelKey = json.optString("defaultTitleModelKey", defaults.defaultTitleModelKey),
-            defaultSummarizingModelKey = json.optString("defaultSummarizingModelKey", defaults.defaultSummarizingModelKey),
-            defaultNamingModelKey = json.optString("defaultNamingModelKey", defaults.defaultNamingModelKey),
-            defaultCompactingModelKey = json.optString(
-                "defaultCompactingModelKey",
-                defaults.defaultCompactingModelKey,
-            ),
-            defaultSelectedSkillIds = json.optJSONArray("defaultSelectedSkillIds").toStringList(),
-            onboardingSeenVersion = json.optInt("onboardingSeenVersion", defaults.onboardingSeenVersion),
-            onboardingCompletedVersion = json.optInt(
-                "onboardingCompletedVersion",
-                defaults.onboardingCompletedVersion,
-            ),
-            privacyPolicyAccepted = json.optBoolean(
-                "privacyPolicyAccepted",
-                defaults.privacyPolicyAccepted,
-            ),
-            lastUpdateCheckAtMillis = json.optLong(
-                "lastUpdateCheckAtMillis",
-                defaults.lastUpdateCheckAtMillis,
-            ),
-        )
-    }
-
-    private fun parseImportedStringArray(array: JSONArray?): List<String> {
-        if (array == null) return emptyList()
-        return buildList {
-            for (index in 0 until array.length()) {
-                val value = array.optString(index).trim()
-                if (value.isNotEmpty()) {
-                    add(value)
-                }
-            }
-        }.distinct()
-    }
-
-    private fun parseImportedTermuxEnvironmentVariables(
-        array: JSONArray?,
-    ): List<TermuxEnvironmentVariable> {
-        if (array == null) return emptyList()
-        return normalizeTermuxEnvironmentVariables(
-            buildList {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    add(
-                        TermuxEnvironmentVariable(
-                            name = item.optString("name"),
-                            value = item.optString("value"),
-                        )
-                    )
-                }
-            }
-        )
-    }
-
-    private fun parseImportedAlpineEnvironmentVariables(
-        array: JSONArray?,
-    ): List<AlpineEnvironmentVariable> {
-        if (array == null) return emptyList()
-        return normalizeAlpineEnvironmentVariables(
-            buildList {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    add(
-                        AlpineEnvironmentVariable(
-                            name = item.optString("name"),
-                            value = item.optString("value"),
-                        )
-                    )
-                }
-            }
-        )
-    }
-
-    private fun parseImportedRuntimeIds(array: JSONArray?): Set<LocalRuntimeId> {
-        if (array == null) return emptySet()
-        return buildSet {
-            for (index in 0 until array.length()) {
-                LocalRuntimeId.fromStorage(array.optString(index))?.let(::add)
-            }
-        }
-    }
-
-    private fun parseImportedPackageProfileStates(
-        array: JSONArray?,
-    ): Map<String, PackageProfileState> {
-        if (array == null) return emptyMap()
-        return buildMap {
-            for (index in 0 until array.length()) {
-                val item = array.optJSONObject(index) ?: continue
-                val profileId = item.optString("profileId").trim()
-                if (profileId.isBlank()) continue
-                put(
-                    profileId,
-                    PackageProfileState(
-                        profileId = profileId,
-                        installed = item.optBoolean("installed", false),
-                        installedAtMillis = item.optLong("installedAtMillis", 0L),
-                        lastError = item.optString("lastError"),
-                    )
-                )
-            }
-        }
-    }
-
-    private fun emitTransientMessage(message: UiText) {
+    internal fun emitTransientMessage(message: UiText) {
         _transientMessages.tryEmit(message)
     }
 
-    private fun uiString(resId: Int, vararg formatArgs: Any): UiText =
-        UiText.Resource(resId, formatArgs.toList())
-
-    private fun Throwable.userFacingMessage(): String =
-        message?.trim().takeUnless { it.isNullOrBlank() } ?: javaClass.simpleName
-
-    private data class SessionMetadata(
+    internal data class SessionMetadata(
         val title: String,
         val preview: String,
     )
 
-    private data class AttachmentMetadata(
+    internal data class AttachmentMetadata(
         val displayName: String,
         val mimeType: String,
         val sizeBytes: Long?,
         val kind: AttachmentKind,
     )
 
-    private data class LogcatDump(
+    internal data class LogcatDump(
         val command: List<String>,
         val success: Boolean,
         val exitCode: Int?,
@@ -6542,7 +4630,7 @@ class AetherViewModel(
         }
     }
 
-    private data class ImportedAppData(
+    internal data class ImportedAppData(
         val settings: AppSettings,
         val providerConfigs: List<LlmProviderConfig>,
         val sessions: List<ChatSession>,
@@ -6607,7 +4695,7 @@ private fun AppSettings.withRuntimeEnabled(
     )
 }
 
-private fun JSONArray?.toStringList(): List<String> {
+internal fun JSONArray?.toStringList(): List<String> {
     if (this == null) return emptyList()
     return buildList {
         for (index in 0 until length()) {

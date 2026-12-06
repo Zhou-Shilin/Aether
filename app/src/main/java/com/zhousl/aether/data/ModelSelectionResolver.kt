@@ -60,6 +60,16 @@ fun resolveDefaultNamingModelKey(
     )
 }
 
+/** Resolves the model used to name a new conversation, honoring a configured naming model first. */
+fun resolveDefaultSessionTitleModelKey(
+    settings: AppSettings,
+    providerConfigs: List<LlmProviderConfig>,
+): String = if (settings.defaultNamingModelKey.isNotBlank()) {
+    resolveDefaultNamingModelKey(settings, providerConfigs)
+} else {
+    resolveDefaultTitleModelKey(settings, providerConfigs)
+}
+
 fun resolveDefaultCompactingModelKey(
     settings: AppSettings,
     providerConfigs: List<LlmProviderConfig>,
@@ -72,6 +82,16 @@ fun resolveDefaultCompactingModelKey(
         fallbackPurpose = AutomaticModelPurpose.Chat,
     )
 }
+
+fun resolveDefaultCompactingModelSettings(
+    settings: AppSettings,
+    providerConfigs: List<LlmProviderConfig>,
+): AppSettings = resolveModelSettings(
+    baseSettings = settings,
+    providerConfigs = providerConfigs,
+    preferredModelKey = resolveDefaultCompactingModelKey(settings, providerConfigs),
+    fallbackModelKey = resolveDefaultChatModelKey(settings, providerConfigs),
+)
 
 fun AppSettings.withExplicitDefaultChatModel(
     providerConfig: LlmProviderConfig,

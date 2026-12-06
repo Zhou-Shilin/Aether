@@ -72,6 +72,90 @@ class ModelSelectionResolverTest {
     }
 
     @Test
+    fun sessionTitleUsesExplicitNamingModelWhenTitleModelIsAutomatic() {
+        val namingConfig = providerConfig(
+            id = "naming-provider",
+            providerId = "naming",
+            baseUrl = "https://naming.example/v1",
+            modelId = "naming-model",
+        )
+
+        val resolved = resolveDefaultSessionTitleModelKey(
+            settings = AppSettings(
+                defaultNamingModelKey = buildModelOptionKey(namingConfig.id, namingConfig.modelId),
+            ),
+            providerConfigs = listOf(namingConfig),
+        )
+
+        assertEquals(buildModelOptionKey(namingConfig.id, namingConfig.modelId), resolved)
+    }
+
+    @Test
+    fun explicitNamingModelOverridesTitleModelForSessionTitles() {
+        val titleConfig = providerConfig(
+            id = "title-provider",
+            providerId = "title",
+            baseUrl = "https://title.example/v1",
+            modelId = "title-model",
+        )
+        val namingConfig = providerConfig(
+            id = "naming-provider",
+            providerId = "naming",
+            baseUrl = "https://naming.example/v1",
+            modelId = "naming-model",
+        )
+
+        val resolved = resolveDefaultSessionTitleModelKey(
+            settings = AppSettings(
+                defaultTitleModelKey = buildModelOptionKey(titleConfig.id, titleConfig.modelId),
+                defaultNamingModelKey = buildModelOptionKey(namingConfig.id, namingConfig.modelId),
+            ),
+            providerConfigs = listOf(titleConfig, namingConfig),
+        )
+
+        assertEquals(buildModelOptionKey(namingConfig.id, namingConfig.modelId), resolved)
+    }
+
+    @Test
+    fun disabledNamingModelDisablesAutomaticSessionTitles() {
+        val titleConfig = providerConfig(
+            id = "title-provider",
+            providerId = "title",
+            baseUrl = "https://title.example/v1",
+            modelId = "title-model",
+        )
+
+        val resolved = resolveDefaultSessionTitleModelKey(
+            settings = AppSettings(
+                defaultTitleModelKey = buildModelOptionKey(titleConfig.id, titleConfig.modelId),
+                defaultNamingModelKey = DisabledAuxiliaryModelKey,
+            ),
+            providerConfigs = listOf(titleConfig),
+        )
+
+        assertEquals(DisabledAuxiliaryModelKey, resolved)
+    }
+
+    @Test
+    fun sessionTitlesFallBackToTheTitleModelWhenNamingIsAutomatic() {
+        val titleConfig = providerConfig(
+            id = "title-provider",
+            providerId = "title",
+            baseUrl = "https://title.example/v1",
+            modelId = "title-model",
+        )
+
+        val resolved = resolveDefaultSessionTitleModelKey(
+            settings = AppSettings(
+                defaultTitleModelKey = buildModelOptionKey(titleConfig.id, titleConfig.modelId),
+            ),
+            providerConfigs = listOf(titleConfig),
+        )
+
+        assertEquals(buildModelOptionKey(titleConfig.id, titleConfig.modelId), resolved)
+    }
+
+    @Test
     fun disabledAuxiliaryModelsDoNotFallBackToAutomaticSelection() {
         val configs = listOf(
             providerConfig(
@@ -213,6 +297,33 @@ class ModelSelectionResolverTest {
         )
 
         assertEquals(buildModelOptionKey(compactingConfig.id, compactingConfig.modelId), resolved)
+    }
+
+    @Test
+    fun compactingSettingsResolveToTheSelectedProviderAndModel() {
+        val chatConfig = providerConfig(
+            id = "chat-provider",
+            providerId = "chat",
+            baseUrl = "https://chat.example/v1",
+            modelId = "chat-model",
+        )
+        val compactingConfig = providerConfig(
+            id = "compacting-provider",
+            providerId = "compacting",
+            baseUrl = "https://compacting.example/v1",
+            modelId = "compact-model",
+        )
+
+        val resolved = resolveDefaultCompactingModelSettings(
+            settings = AppSettings(
+                defaultChatModelKey = buildModelOptionKey(chatConfig.id, chatConfig.modelId),
+                defaultCompactingModelKey = buildModelOptionKey(compactingConfig.id, compactingConfig.modelId),
+            ),
+            providerConfigs = listOf(chatConfig, compactingConfig),
+        )
+
+        assertEquals("https://compacting.example/v1", resolved.baseUrl)
+        assertEquals("compact-model", resolved.modelId)
     }
 
     private fun providerConfig(

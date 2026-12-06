@@ -319,7 +319,7 @@ class MarkdownRendererTest {
     }
 
     private fun parseMarkdownBlocks(markdown: String): List<*> {
-        val method = Class.forName("com.zhousl.aether.ui.MarkdownRendererKt")
+        val method = Class.forName("com.zhousl.aether.ui.MarkdownParserKt")
             .getDeclaredMethod("parseMarkdown", String::class.java)
         method.isAccessible = true
         return method.invoke(null, markdown) as List<*>
