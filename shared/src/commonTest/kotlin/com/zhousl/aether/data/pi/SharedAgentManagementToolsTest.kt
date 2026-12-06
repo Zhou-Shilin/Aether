@@ -32,7 +32,7 @@ import kotlinx.serialization.json.put
 
 class SharedAgentManagementToolsTest {
     @Test
-    fun exposesPortableAndroidParityToolsOnly() {
+    fun exposesTheAndroidSelfManagementToolSet() {
         val fixture = AgentManagementFixture()
         val names = fixture.tools.definitions.mapNotNull {
             (it as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull
@@ -43,6 +43,10 @@ class SharedAgentManagementToolsTest {
                 "aether_config_get",
                 "aether_config_set",
                 "aether_skill_manage",
+                "aether_termux_manage",
+                "aether_runtime_manage",
+                "aether_agent_mode_manage",
+                "aether_scheduled_task_manage",
                 "aether_extension_manage",
                 "aether_developer_manage",
             ),

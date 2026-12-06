@@ -7,6 +7,7 @@ import com.zhousl.aether.data.SharedAetherExtensionSettingsPage
 import com.zhousl.aether.data.SharedAetherExtensionSnapshot
 import com.zhousl.aether.data.SharedInstalledSkill
 import com.zhousl.aether.data.SharedSkillManager
+import com.zhousl.aether.platform.PlatformCapabilities
 import com.zhousl.aether.data.normalizeLlmInactivityReconnectTimeoutSeconds
 import com.zhousl.aether.data.normalizeOldCommandHistoryRetentionHours
 import com.zhousl.aether.runtime.MultiplatformLocalRuntime
@@ -40,6 +41,7 @@ class SharedAgentManagementTools(
         settingId: String,
         value: JsonElement,
     ) -> SharedAetherExtensionSnapshot,
+    private val capabilities: PlatformCapabilities = PlatformCapabilities.Ios,
 ) : SharedSessionAwareHostToolExecutor {
     override val definitions: JsonArray = buildJsonArray {
         addSelfManagementDefinitions()
@@ -54,6 +56,10 @@ class SharedAgentManagementTools(
             "aether_skill_manage" -> manageSkills(arguments)
             "aether_extension_manage" -> manageExtensions(arguments)
             "aether_developer_manage" -> manageDeveloper(arguments)
+            "aether_termux_manage" -> unsupportedPlatformTool("Termux", capabilities.termux)
+            "aether_runtime_manage" -> unsupportedPlatformTool("runtime selection", capabilities.runtimeSelection)
+            "aether_agent_mode_manage" -> unsupportedPlatformTool("Phone Use", capabilities.agentMode)
+            "aether_scheduled_task_manage" -> unsupportedPlatformTool("scheduled tasks", capabilities.scheduledTasks)
             else -> error("Unsupported Aether host tool: $name")
         }
     } catch (cancellationException: CancellationException) {
@@ -68,7 +74,7 @@ class SharedAgentManagementTools(
             .map(String::lowercase)
             .toSet()
         val categories = requested.ifEmpty {
-            setOf("general", "reliability", "agent_skills", "developer")
+            setOf("general", "reliability", "agent_skills", "termux", "agent_mode", "scheduled_tasks", "developer")
         }
         val current = settings()
         return agentToolSuccess("Read ${categories.size} Aether configuration categories.") {
@@ -88,6 +94,16 @@ class SharedAgentManagementTools(
                     })
                     "agent_skills" -> put("agent_skills", skillsJson(skillManager.list()))
                     "extensions" -> put("extensions", extensionSettingsJson(extensionSettings()))
+                    "termux" -> put("termux", buildJsonObject {
+                        put("supported", capabilities.termux)
+                    })
+                    "agent_mode" -> put("agent_mode", buildJsonObject {
+                        put("supported", capabilities.agentMode)
+                    })
+                    "scheduled_tasks" -> put("scheduled_tasks", buildJsonObject {
+                        put("supported", capabilities.scheduledTasks)
+                        put("tasks", JsonArray(emptyList()))
+                    })
                     "developer" -> put("developer", buildJsonObject {
                         put("runtime_home", runtime.homeDirectory)
                         put("workspace", runtime.workspaceRoot)
@@ -246,6 +262,15 @@ class SharedAgentManagementTools(
             put("last_crash", "")
         }
     }
+
+    private fun unsupportedPlatformTool(capability: String, supported: Boolean): SharedHostToolResult {
+        val message = if (supported) {
+            "The $capability tool is not connected to this platform host."
+        } else {
+            "The $capability capability is unavailable on this platform."
+        }
+        return agentToolFailure(IllegalStateException(message))
+    }
 }
 
 private fun kotlinx.serialization.json.JsonArrayBuilder.addSelfManagementDefinitions() {
@@ -278,6 +303,52 @@ private fun kotlinx.serialization.json.JsonArrayBuilder.addSelfManagementDefinit
             "skill_id" to agentStringSchema("Installed Skill id."),
             "url" to agentStringSchema("HTTPS GitHub or zip URL."),
             "enabled" to agentBooleanSchema("Whether the Skill is enabled."),
+        ),
+    ))
+    add(agentToolDefinition(
+        "aether_termux_manage",
+        "Inspect Aether's Termux integration without using the bash tool.",
+        "parallel",
+        listOf("action"),
+        mapOf("action" to agentStringSchema("inspect_setup")),
+    ))
+    add(agentToolDefinition(
+        "aether_runtime_manage",
+        "Read or switch the current chat session runtime.",
+        "sequential",
+        listOf("action"),
+        mapOf(
+            "action" to agentStringSchema("One of status or set."),
+            "runtime" to agentStringSchema("One of alpine or termux."),
+        ),
+    ))
+    add(agentToolDefinition(
+        "aether_agent_mode_manage",
+        "Read or change Phone Use authorization and display settings.",
+        "sequential",
+        listOf("action"),
+        mapOf(
+            "action" to agentStringSchema("Phone Use authorization or display action."),
+            "enabled" to agentBooleanSchema("Whether the setting is enabled."),
+            "method" to agentStringSchema("One of accessibility, root, or shizuku."),
+        ),
+    ))
+    add(agentToolDefinition(
+        "aether_scheduled_task_manage",
+        "List, create, update, enable, disable, or remove Aether scheduled tasks.",
+        "sequential",
+        listOf("action"),
+        mapOf(
+            "action" to agentStringSchema("One of list, create, update, remove, or set_enabled."),
+            "task_id" to agentStringSchema("Scheduled task id."),
+            "name" to agentStringSchema("Scheduled task name."),
+            "prompt" to agentStringSchema("Prompt to run."),
+            "session_id" to agentStringSchema("Session id."),
+            "enabled" to agentBooleanSchema("Whether the task is enabled."),
+            "schedule" to buildJsonObject {
+                put("type", "object")
+                put("additionalProperties", true)
+            },
         ),
     ))
     add(agentToolDefinition(

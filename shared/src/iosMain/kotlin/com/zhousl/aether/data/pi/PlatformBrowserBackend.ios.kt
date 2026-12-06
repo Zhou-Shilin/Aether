@@ -15,7 +15,11 @@ import kotlinx.cinterop.reinterpret
 import platform.CoreGraphics.CGRectGetHeight
 import platform.CoreGraphics.CGRectGetWidth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -308,10 +312,12 @@ internal class IosBrowserBackend : SharedBrowserBackend {
 
     private suspend fun awaitNavigation() {
         delay(80)
-        runCatching {
+        try {
             withTimeout(30_000) {
                 while (withContext(Dispatchers.Main) { webView.loading }) delay(75)
             }
+        } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
         }
     }
 
@@ -421,10 +427,12 @@ internal class IosBrowserBackend : SharedBrowserBackend {
                 ),
             )
         } finally {
-            runCatching {
-                evaluate(
-                    "window.__aetherDomObserver?.disconnect?.(); window.__aetherDomObserver = null; true;",
-                )
+            withContext(NonCancellable) {
+                runCatching {
+                    evaluate(
+                        "window.__aetherDomObserver?.disconnect?.(); window.__aetherDomObserver = null; true;",
+                    )
+                }
             }
         }
     }

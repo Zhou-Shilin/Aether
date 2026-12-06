@@ -1,6 +1,7 @@
 package com.zhousl.aether.ui
 
 import com.zhousl.aether.data.AutomaticModelPurpose
+import com.zhousl.aether.data.AppSettings
 import com.zhousl.aether.data.LlmProviderConfig
 import com.zhousl.aether.data.availableModelOptions
 import com.zhousl.aether.data.resolveAutomaticModelKey
@@ -95,6 +96,36 @@ class SharedModelSelectionResolverTest {
                 options = options,
                 purpose = AutomaticModelPurpose.Title,
                 fallbackPurpose = AutomaticModelPurpose.Chat,
+            ),
+        )
+    }
+
+    @Test
+    fun sessionNamingUsesConfiguredNamingModelBeforeTitleModel() {
+        val configs = listOf(
+            modelConfig("provider-1", "gpt-5.6-sol"),
+            modelConfig("provider-2", "gemini-3.1-flash-lite"),
+        )
+        val options = configs.availableModelOptions()
+        val chatKey = options.single { it.modelId == "gpt-5.6-sol" }.key
+        val namingKey = options.single { it.modelId == "gemini-3.1-flash-lite" }.key
+
+        assertEquals(
+            namingKey,
+            resolveSharedSessionNamingModelKey(
+                AppSettings(defaultTitleModelKey = chatKey, defaultNamingModelKey = namingKey),
+                options,
+            ),
+        )
+        assertEquals(
+            chatKey,
+            resolveSharedSessionNamingModelKey(AppSettings(defaultTitleModelKey = chatKey), options),
+        )
+        assertEquals(
+            com.zhousl.aether.data.DisabledAuxiliaryModelKey,
+            resolveSharedSessionNamingModelKey(
+                AppSettings(defaultNamingModelKey = com.zhousl.aether.data.DisabledAuxiliaryModelKey),
+                options,
             ),
         )
     }

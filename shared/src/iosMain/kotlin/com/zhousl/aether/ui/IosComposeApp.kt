@@ -291,6 +291,8 @@ import com.zhousl.aether.runtime.RuntimePiBridgeTransport
 import com.zhousl.aether.runtime.RuntimeSetupProgress
 import com.zhousl.aether.runtime.PiBridgeSetupPhase
 import com.zhousl.aether.runtime.SharedPiBridgeClient
+import com.zhousl.aether.runtime.SharedModServiceRegistry
+import com.zhousl.aether.runtime.withSharedExtensionSettingsPatch
 import com.zhousl.aether.shared.resources.Res
 import com.zhousl.aether.shared.resources.*
 import com.zhousl.aether.ui.theme.AetherBackground
@@ -337,6 +339,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -597,16 +600,6 @@ private fun takeApproximateSharedReasoningTokens(text: String, maxTokens: Int): 
     return text
 }
 
-private suspend fun <T> runSharedAppCatching(block: suspend () -> T): Result<T> = try {
-    Result.success(block())
-} catch (failure: TimeoutCancellationException) {
-    Result.failure(failure)
-} catch (failure: CancellationException) {
-    throw failure
-} catch (failure: Throwable) {
-    Result.failure(failure)
-}
-
 private fun Throwable.sharedUserFacingMessage(): String =
     message?.trim().takeUnless { it.isNullOrBlank() }
         ?: this::class.simpleName.orEmpty().ifBlank { "Throwable" }
@@ -621,7 +614,7 @@ private suspend fun removeSharedUnreferencedWorkspaceFiles(
         .map(String::trim)
         .filter { it.startsWith("$workspaceRoot/") }
         .distinct()
-        .forEach { path -> runCatching { runtime.fileSystem.remove(path) } }
+        .forEach { path -> runSharedAppCatching { runtime.fileSystem.remove(path) } }
 }
 
 internal data class SharedChatMessage(
@@ -869,6 +862,9 @@ private const val SharedTabletLayoutMinWidthDp = 700f
 private const val SharedCompactCommand = "/compact"
 private const val SharedCompactingStatus = "compacting"
 private const val SharedCompactingMaxInputChars = 120_000
+private const val SharedCompactingSummaryMaxChars = 16_000
+private const val SharedCompactingSystemPrompt =
+    "Compress the conversation into a faithful continuation note. Preserve user goals, decisions, constraints, important facts, unresolved work, and concrete identifiers. Keep it concise and do not invent details. Return only the note."
 // Pi Coding Agent defaults: compact before the model loses the 16K response reserve.
 private const val SharedContextWindowTokens = 128_000L
 private const val SharedAutoCompactionReserveTokens = 16_384L
@@ -918,6 +914,7 @@ fun IosComposeApp(
         val chatInterruptedStatus = stringResource(Res.string.chat_interrupted)
         val appScope = rememberCoroutineScope()
         val extensionStateStore = remember(runtime) { SharedExtensionStateStore(runtime) }
+        val modServiceRegistry = remember(runtime) { SharedModServiceRegistry() }
         val bridgeClient = remember(runtime, extensionStateStore) {
             SharedPiBridgeClient(
                 transport = RuntimePiBridgeTransport(
@@ -1206,7 +1203,7 @@ fun IosComposeApp(
             }
         }
 
-        val managementTools = remember(runtime, bridgeClient, skillManager) {
+        val managementTools = remember(runtime, bridgeClient, skillManager, capabilities) {
             SharedAgentManagementTools(
                 runtime = runtime,
                 bridge = bridgeClient,
@@ -1221,6 +1218,7 @@ fun IosComposeApp(
                 currentSessionId = { withContext(Dispatchers.Main) { currentSession.id } },
                 extensionSettings = agentExtensionSettingsAccess::snapshot,
                 updateExtensionSetting = agentExtensionSettingsAccess::update,
+                capabilities = capabilities,
             )
         }
         val hostToolRegistry = remember(managementTools, chromeManager) {
@@ -1708,16 +1706,11 @@ fun IosComposeApp(
             seedMessage: SharedChatMessage,
             fallbackConfig: LlmProviderConfig,
         ) {
-            if (sharedAppSettings.defaultTitleModelKey == DisabledAuxiliaryModelKey) return
+            val modelOptions = providerConfigs.availableModelOptions()
+            if (resolveSharedSessionNamingModelKey(sharedAppSettings, modelOptions) == DisabledAuxiliaryModelKey) return
             val titleInput = buildSharedTitleGenerationInput(seedMessage)
             if (titleInput.isBlank()) return
-            val modelOptions = providerConfigs.availableModelOptions()
-            val titleModelKey = resolveSharedStoredOrAutomaticModelKey(
-                storedKey = sharedAppSettings.defaultTitleModelKey,
-                options = modelOptions,
-                purpose = AutomaticModelPurpose.Title,
-                fallbackPurpose = AutomaticModelPurpose.Chat,
-            )
+            val titleModelKey = resolveSharedSessionNamingModelKey(sharedAppSettings, modelOptions)
             val fallbackModelKey = resolveSharedStoredOrAutomaticModelKey(
                 storedKey = sharedAppSettings.defaultChatModelKey,
                 options = modelOptions,
@@ -1904,7 +1897,51 @@ fun IosComposeApp(
             target.job = appScope.launch {
                 try {
                     runSharedAppCatching {
-                        bridgeClient.compactSession(target.id)
+                        val modelOptions = providerConfigs.availableModelOptions()
+                        val compactingModelKey = resolveSharedStoredOrAutomaticModelKey(
+                            storedKey = sharedAppSettings.defaultCompactingModelKey,
+                            options = modelOptions,
+                            purpose = AutomaticModelPurpose.Compacting,
+                            fallbackPurpose = AutomaticModelPurpose.Chat,
+                        )
+                        val compactingConfig = resolveProviderForModel(
+                            preferredKey = compactingModelKey,
+                            fallbackKey = sharedAppSettings.defaultChatModelKey,
+                        )?.takeIf(LlmProviderConfig::isSharedProviderSetupValid)
+                        val customInstructions = if (compactingConfig == null) {
+                            ""
+                        } else {
+                            val modelKey = sharedThinkingCatalogKey(
+                                compactingConfig.piProviderId,
+                                compactingConfig.modelId,
+                            )
+                            val result = completionClient.completeOnce(
+                                config = compactingConfig,
+                                messages = buildSharedCompactionMessages(target.messages.toList()),
+                                systemPrompt = SharedCompactingSystemPrompt,
+                                reasoning = lowestAvailableReasoningEffort(
+                                    thinkingLevelsByProviderModel[modelKey],
+                                    thinkingLevelClampsByProviderModel[modelKey].orEmpty(),
+                                ) ?: "off",
+                                omitReasoningEffort = thinkingLevelsByProviderModel[modelKey].isNullOrEmpty(),
+                                timeoutMillis = sharedAppSettings.llmInactivityReconnectTimeoutSeconds
+                                    .coerceIn(30, 3_600) * 1_000,
+                                thinkingLevelMap = thinkingLevelClampsByProviderModel[modelKey].orEmpty(),
+                                isReasoningModel = modelKey in reasoningModels,
+                                modelsDevThinkingLevels = thinkingLevelsByProviderModel[modelKey],
+                                modelsDevLimits = modelLimitsByProviderModel[modelKey],
+                            )
+                            check(result.errorMessage.isBlank()) {
+                                result.errorMessage.ifBlank { "The selected compaction model failed." }
+                            }
+                            val summary = result.assistantText.trim()
+                            check(summary.isNotBlank()) {
+                                "The selected compaction model returned an empty summary."
+                            }
+                            "Preserve this compacted context in the session summary:\n\n" +
+                                summary.take(SharedCompactingSummaryMaxChars)
+                        }
+                        bridgeClient.compactSession(target.id, customInstructions)
                     }.fold(
                         onSuccess = { result ->
                             val now = platformCurrentTimeMillis()
@@ -2102,7 +2139,7 @@ fun IosComposeApp(
                     ?.takeIf { metadata ->
                         metadata.piSessionId.isNotBlank() &&
                             metadata.jsonlPath.isNotBlank() &&
-                            runCatching {
+                            runSharedAppCatching {
                                 val firstLine = runtime.fileSystem
                                     .readPrefix(metadata.jsonlPath, 4_096L)
                                     .decodeToString()
@@ -2702,7 +2739,7 @@ fun IosComposeApp(
                     val pi = runSharedAppCatching { bridgeClient.exportSessionJsonl(state.id) }.getOrNull()
                     val piPath = pi?.get("exported_path")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val piJsonl = piPath.takeIf(String::isNotBlank)
-                        ?.let { path -> runCatching { runtime.fileSystem.read(path).decodeToString() }.getOrNull() }
+                        ?.let { path -> runSharedAppCatching { runtime.fileSystem.read(path).decodeToString() }.getOrNull() }
                     val exported = Json.parseToJsonElement(json).jsonObject.toMutableMap().apply {
                         put("piSession", buildJsonObject {
                             put("sessionId", state.id)
@@ -2739,7 +2776,7 @@ fun IosComposeApp(
                         val path = args["path"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
                         val segments = path.trim('/').replace('/', '.').split('.').filter(String::isNotBlank)
                         var value: JsonElement = extensionContext(rootKey = segments.firstOrNull())
-                        segments.forEach { segment ->
+                        segments.drop(1).forEach { segment ->
                             value = when (val current = value) {
                                 is JsonObject -> current[segment] ?: JsonNull
                                 is JsonArray -> segment.toIntOrNull()?.let { current.getOrNull(it) } ?: JsonNull
@@ -2846,31 +2883,79 @@ fun IosComposeApp(
                     }
                     "settings.get" -> withContext(Dispatchers.Main) {
                         buildJsonObject {
-                            put("system_prompt", sharedAppSettings.systemPrompt)
-                            put("reasoning_effort", sharedAppSettings.reasoningEffort)
-                            put("theme", sharedAppSettings.themeMode.storageValue)
-                            put("language", sharedAppSettings.language.storageValue)
+                            put("settings", Json.parseToJsonElement(serializeAppSettings(sharedAppSettings)))
                             put("provider_configs", JsonArray(providerConfigs.map { it.toJsonObject() }))
                         }
                     }
                     "settings.patch" -> withContext(Dispatchers.Main) {
-                        args["system_prompt"]?.jsonPrimitive?.contentOrNull?.let {
-                            sharedAppSettings = sharedAppSettings.copy(systemPrompt = it)
+                        val enabledIds = installedSkills.filter(SharedInstalledSkill::isEnabled)
+                            .mapTo(mutableSetOf(), SharedInstalledSkill::id)
+                        val updated = sharedAppSettings.withSharedExtensionSettingsPatch(args, enabledIds)
+                        sharedAppSettings = updated
+                        settingsStore?.saveGeneralSettings(updated)
+                        buildJsonObject {
+                            put("settings", Json.parseToJsonElement(serializeAppSettings(updated)))
                         }
-                        args["reasoning_effort"]?.jsonPrimitive?.contentOrNull?.let {
-                            sharedAppSettings = sharedAppSettings.copy(reasoningEffort = it)
-                        }
-                        settingsStore?.saveGeneralSettings(sharedAppSettings)
-                        buildJsonObject { put("updated", true) }
                     }
                     "state.transaction" -> withContext(Dispatchers.Main) {
-                        args["draft_input"]?.jsonPrimitive?.contentOrNull?.let { currentSession.input = it }
-                        args["model_key"]?.jsonPrimitive?.contentOrNull?.let { key ->
-                            if (providerConfigs.availableModelOptions().any { it.key == key }) {
+                        val operations = args["operations"] as? JsonArray
+                        if (operations == null) {
+                            args["draft_input"]?.jsonPrimitive?.contentOrNull?.let { currentSession.input = it }
+                            args["model_key"]?.jsonPrimitive?.contentOrNull?.let { key ->
+                                require(providerConfigs.availableModelOptions().any { it.key == key }) {
+                                    "Unsupported selected_model_key: $key"
+                                }
                                 currentSession.selectedModelKey = key
                             }
+                            buildJsonObject { put("applied", 1); put("state", extensionContext()) }
+                        } else {
+                            operations.forEach { element ->
+                                val operation = element as? JsonObject ?: return@forEach
+                                val op = operation["op"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "set" }.lowercase()
+                                val path = operation["path"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                    .trim().trim('/').replace('/', '.').lowercase()
+                                val value = operation["value"] ?: JsonNull
+                                when (path) {
+                                    "draft_input" -> currentSession.input = if (op == "remove" || value == JsonNull) "" else value.jsonPrimitive.contentOrNull.orEmpty()
+                                    "selected_skill_ids" -> {
+                                        val enabledIds = installedSkills.filter(SharedInstalledSkill::isEnabled)
+                                            .mapTo(mutableSetOf(), SharedInstalledSkill::id)
+                                        val selected = if (op == "remove") emptyList() else (value as? JsonArray).orEmpty()
+                                            .mapNotNull { it.jsonPrimitive.contentOrNull }
+                                            .filter(enabledIds::contains).distinct()
+                                        currentSession.selectedSkillIds.clear()
+                                        currentSession.selectedSkillIds.addAll(selected)
+                                        if (!currentSession.isDraft) persistSession(currentSession)
+                                    }
+                                    "default_skill_ids" -> {
+                                        val enabledIds = installedSkills.filter(SharedInstalledSkill::isEnabled)
+                                            .mapTo(mutableSetOf(), SharedInstalledSkill::id)
+                                        val selected = if (op == "remove") emptyList() else (value as? JsonArray).orEmpty()
+                                            .mapNotNull { it.jsonPrimitive.contentOrNull }
+                                            .filter(enabledIds::contains).distinct()
+                                        sharedAppSettings = sharedAppSettings.copy(defaultSelectedSkillIds = selected)
+                                        settingsStore?.saveGeneralSettings(sharedAppSettings)
+                                    }
+                                    "agent_mode_enabled" -> require(capabilities.agentMode) {
+                                        "Phone Use is unavailable on this platform."
+                                    }
+                                    "selected_model_key" -> {
+                                        val key = if (op == "remove" || value == JsonNull) "" else value.jsonPrimitive.contentOrNull.orEmpty()
+                                        require(key.isNotBlank() && providerConfigs.availableModelOptions().any { it.key == key }) {
+                                            "Unsupported selected_model_key: $key"
+                                        }
+                                        currentSession.selectedModelKey = key
+                                    }
+                                    "screen" -> when (value.jsonPrimitive.contentOrNull?.lowercase()) {
+                                        "settings" -> openSettings()
+                                        "chat" -> route = SharedRoute.Chat
+                                        else -> error("Unsupported screen state value: ${value.jsonPrimitive.contentOrNull}")
+                                    }
+                                    else -> error("Unsupported public Aether state path: ${operation["path"]?.jsonPrimitive?.contentOrNull.orEmpty()}")
+                                }
+                            }
+                            buildJsonObject { put("applied", operations.size); put("state", extensionContext()) }
                         }
-                        extensionContext()
                     }
                     "runtime.execute" -> {
                         val command = args["command"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -2878,29 +2963,102 @@ fun IosComposeApp(
                             .outputJson
                             .let { Json.parseToJsonElement(it) as? JsonObject ?: JsonObject(emptyMap()) }
                     }
-                    "kernel.listServices" -> buildJsonObject {
-                        put("services", JsonArray(listOf("app", "settings", "state", "runtime").map(::JsonPrimitive)))
-                    }
-                    "kernel.describeService" -> buildJsonObject {
-                        val name = args["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        put("name", name)
-                        put("available", name in setOf("app", "settings", "state", "runtime"))
-                    }
+                    "kernel.listServices" -> modServiceRegistry.listJson()
+                    "kernel.describeService" -> modServiceRegistry.describeJson(
+                        args["service"]?.jsonPrimitive?.contentOrNull
+                            ?: args["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    )
                     "service.invoke" -> {
                         val service = args["service"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val operation = args["operation"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val operation = args["method"]?.jsonPrimitive?.contentOrNull
+                            ?: args["operation"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         val nested = args["args"] as? JsonObject ?: JsonObject(emptyMap())
-                        val mapped = when (service) {
-                            "app" -> "app.$operation"
-                            "settings" -> "settings.$operation"
-                            "state" -> "state.$operation"
-                            "runtime" -> "runtime.$operation"
-                            else -> error("Unknown extension service: $service")
-                        }
-                        handleSharedExtensionHostCall(mapped, nested)
+                        modServiceRegistry.invoke(service, operation, nested)
                     }
                     else -> error("Unsupported Aether extension host method on this platform: " + method)
                 }
+
+        suspend fun updateSkillSelection(
+            ids: List<String>,
+            scope: String,
+            target: SharedSessionUiState,
+        ) {
+            val enabledIds = installedSkills.filter(SharedInstalledSkill::isEnabled)
+                .mapTo(mutableSetOf(), SharedInstalledSkill::id)
+            val selected = ids.filter(enabledIds::contains).distinct()
+            if (scope in setOf("default", "global", "current_and_default", "both")) {
+                sharedAppSettings = sharedAppSettings.copy(defaultSelectedSkillIds = selected)
+                settingsStore?.saveGeneralSettings(sharedAppSettings)
+            }
+            if (scope !in setOf("default", "global")) {
+                target.selectedSkillIds.clear()
+                target.selectedSkillIds.addAll(selected)
+                if (!target.isDraft) persistSession(target)
+            }
+        }
+
+        suspend fun handleSharedSkillsService(method: String, args: JsonObject): JsonObject =
+            withContext(Dispatchers.Main) {
+                val target = args["session_id"]?.jsonPrimitive?.contentOrNull
+                    ?.let(sessionStates::get) ?: currentSession
+                fun skillState() = buildJsonObject {
+                    put("session_id", target.id)
+                    put("selected_skill_ids", JsonArray(target.selectedSkillIds.map(::JsonPrimitive)))
+                    put("default_skill_ids", JsonArray(sharedAppSettings.defaultSelectedSkillIds.map(::JsonPrimitive)))
+                    put("skills", extensionContext(target)["skills"] ?: JsonArray(emptyList()))
+                }
+                when (method) {
+                    "list", "getSelection" -> skillState()
+                    "setSelection" -> {
+                        val ids = (args["ids"] as? JsonArray).orEmpty()
+                            .mapNotNull { it.jsonPrimitive.contentOrNull }
+                        val scope = args["scope"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            .ifBlank { "current" }.lowercase()
+                        updateSkillSelection(ids, scope, target)
+                        buildJsonObject {
+                            skillState().forEach { (key, value) -> put(key, value) }
+                            put("updated", true)
+                        }
+                    }
+                    "setSelected" -> {
+                        val id = args["skill_id"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                        require(id.isNotBlank()) { "skill_id is required." }
+                        val scope = args["scope"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            .ifBlank { "current" }.lowercase()
+                        val isSelected = args["selected"]?.jsonPrimitive?.booleanOrNull ?: true
+                        val current = if (scope in setOf("default", "global")) {
+                            sharedAppSettings.defaultSelectedSkillIds
+                        } else {
+                            target.selectedSkillIds.toList()
+                        }
+                        val updated = if (isSelected) current + id else current.filterNot { it == id }
+                        if (scope in setOf("current_and_default", "both")) {
+                            val defaultIds = if (isSelected) {
+                                sharedAppSettings.defaultSelectedSkillIds + id
+                            } else {
+                                sharedAppSettings.defaultSelectedSkillIds.filterNot { it == id }
+                            }
+                            updateSkillSelection(defaultIds, "default", target)
+                            updateSkillSelection(updated, "current", target)
+                        } else {
+                            updateSkillSelection(updated, scope, target)
+                        }
+                        skillState()
+                    }
+                    else -> error("Unknown skills service method: $method")
+                }
+            }
+
+        val registeredCoreServices = remember(modServiceRegistry) {
+            registerIosExtensionHostServices(
+                registry = modServiceRegistry,
+                hostCall = { method, arguments -> handleSharedExtensionHostCall(method, arguments) },
+                skillsCall = ::handleSharedSkillsService,
+            )
+        }
+        DisposableEffect(modServiceRegistry, registeredCoreServices) {
+            onDispose { registeredCoreServices.forEach { release -> release() } }
+        }
 
         val extensionManager = remember(extensionBridgeClient) {
             SharedAetherExtensionManager(extensionBridgeClient, ::handleSharedExtensionHostCall)
@@ -4658,6 +4816,45 @@ private fun buildSharedTitleGenerationInput(message: SharedChatMessage): String 
     }
 }.trim()
 
+internal fun buildSharedCompactionMessages(
+    messages: List<SharedChatMessage>,
+    maxCharacters: Int = SharedCompactingMaxInputChars,
+): List<SharedPiChatMessage> {
+    require(maxCharacters > 0)
+    var remaining = maxCharacters
+    val selected = mutableListOf<SharedPiChatMessage>()
+    for (message in messages.asReversed()) {
+        if (message.isError || !message.isActiveBranch || message.displayKind == SharedMessageDisplayKind.CompactStatus) {
+            continue
+        }
+        val content = buildString {
+            append(message.text.trim())
+            message.attachments.forEach { attachment ->
+                if (isNotEmpty()) appendLine()
+                append("[Attachment: ${attachment.name.ifBlank { "unnamed" }} (${attachment.mimeType.ifBlank { "unknown type" }})]")
+            }
+            message.tools.forEach { tool ->
+                val output = tool.outputJson.ifBlank { tool.output }.take(2_000)
+                if (output.isNotBlank()) {
+                    if (isNotEmpty()) appendLine()
+                    append("[${tool.name} result: $output]")
+                }
+            }
+        }.trim()
+        if (content.isBlank() || remaining <= 0) continue
+        val clipped = content.takeLast(remaining)
+        selected += SharedPiChatMessage(
+            role = if (message.fromUser) "user" else "assistant",
+            text = clipped,
+        )
+        remaining -= clipped.length
+    }
+    if (selected.isEmpty()) {
+        return listOf(SharedPiChatMessage("user", "No readable conversation text was available."))
+    }
+    return selected.asReversed()
+}
+
 internal fun resolveSharedStoredOrAutomaticModelKey(
     storedKey: String,
     options: List<ProviderModelOption>,
@@ -4667,6 +4864,19 @@ internal fun resolveSharedStoredOrAutomaticModelKey(
     .let { key -> if (storedKey == DisabledAuxiliaryModelKey) DisabledAuxiliaryModelKey else key }
     .ifBlank { options.resolveAutomaticModelKey(purpose) }
     .ifBlank { fallbackPurpose?.let(options::resolveAutomaticModelKey).orEmpty() }
+
+internal fun resolveSharedSessionNamingModelKey(
+    settings: AppSettings,
+    options: List<ProviderModelOption>,
+): String {
+    val namingKey = settings.defaultNamingModelKey
+    return resolveSharedStoredOrAutomaticModelKey(
+        storedKey = namingKey.ifBlank { settings.defaultTitleModelKey },
+        options = options,
+        purpose = if (namingKey.isNotBlank()) AutomaticModelPurpose.Naming else AutomaticModelPurpose.Title,
+        fallbackPurpose = AutomaticModelPurpose.Chat,
+    )
+}
 
 private fun String.sanitizeSharedSessionTitle(): String = lineSequence()
     .map { line ->
