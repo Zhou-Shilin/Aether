@@ -41,6 +41,12 @@ cp "$photon_wasm_source" "$destination/photon_rs_bg.wasm"
 
 extensions_source="$repo_root/extensions"
 if [ -d "$extensions_source" ]; then
-    mkdir -p "$destination/extensions"
-    cp -R "$extensions_source/"* "$destination/extensions/"
+    extensions_destination="$destination/extensions"
+    mkdir -p "$extensions_destination"
+    find "$extensions_destination" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    for extension in "$extensions_source/"*; do
+        [ -e "$extension" ] || continue
+        [ "${extension##*/}" != aether-apps ] || continue
+        cp -R "$extension" "$extensions_destination/"
+    done
 fi

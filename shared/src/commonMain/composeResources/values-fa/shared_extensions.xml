@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shared_extensions_security_warning">بسته‌های افزونه به‌صورت کد اسکریپت مورد اعتماد اجرا می‌شوند و دسترسی گسترده‌ای به عامل، میزبان برنامه، محیط اجرای محلی و فضای کاری دارند.</string>
+    <string name="shared_extensions_runtime_summary">%1$d بسته · %2$d ورودی اسکریپت · %3$d افزونه رابط کاربری Aether بارگیری‌شده</string>
+    <string name="shared_extensions_runtime_enabled">توسط محیط اجرای اسکریپت فعال شده است</string>
+    <string name="shared_extensions_script_runtime_unavailable">افزونه‌های اسکریپتی در این پلتفرم در دسترس نیستند.</string>
+    <string name="shared_extensions_manual_install">نصب یک منبع npm</string>
+    <string name="shared_extensions_npm_source_hint">npm:package-name</string>
+    <string name="shared_extensions_import_file">واردکردن JavaScript، TypeScript یا zip</string>
+    <string name="shared_extensions_refresh_description">تازه‌سازی افزونه‌ها</string>
+    <string name="shared_extensions_import_description">واردکردن افزونه</string>
+    <string name="shared_extensions_imported">وارد شد</string>
+    <string name="shared_extensions_installed_path">مسیر نصب</string>
+    <string name="shared_extensions_script_resources">%1$d افزونه Pi · %2$d افزونه رابط کاربری Aether · %3$d مهارت · %4$d دستور · %5$d پوسته</string>
+    <string name="shared_extensions_loaded_entries">%1$d ورودی بارگیری‌شده</string>
+    <string name="shared_extensions_pi_entries_label">افزونه‌های Pi</string>
+    <string name="shared_extensions_aether_entries_label">افزونه‌های رابط کاربری Aether</string>
+    <string name="shared_extensions_skills_label">مهارت‌ها</string>
+    <string name="shared_extensions_prompts_label">دستورها</string>
+    <string name="shared_extensions_themes_label">پوسته‌ها</string>
+    <string name="shared_extensions_loaded_entries_label">ورودی‌های رابط کاربری Aether بارگیری‌شده</string>
+    <string name="shared_extensions_runtime_error_count">%1$d خطای محیط اجرای اسکریپت</string>
+    <string name="shared_extensions_remove_title">افزونه حذف شود؟</string>
+    <string name="shared_extensions_remove_body">%1$s از محیط اجرای محلی حذف خواهد شد. این کار برگشت‌پذیر نیست.</string>
+    <string name="shared_extensions_invalid_import">یک فایل افزونه JavaScript، TypeScript یا zip انتخاب کنید.</string>
+    <string name="shared_extensions_import_too_large">افزونه انتخاب‌شده بزرگ‌تر از ۳۲ مگابایت است.</string>
+    <string name="shared_extensions_zip_unsafe">بایگانی افزونه دارای مسیر ناامن است.</string>
+    <string name="shared_extensions_zip_invalid">بایگانی باید یک بسته افزونه اسکریپتی یا فایل index با پسوند JavaScript/TypeScript داشته باشد.</string>
+    <string name="shared_extensions_platform_compatibility">به‌نظر می‌رسد این بسته به سیستم‌عامل یا معماری پردازنده دسکتاپی نیاز دارد که ممکن است در محیط Alpine برنامه Aether برای iOS موجود نباشد.</string>
+    <string name="shared_extensions_operation_in_progress">در حال اعمال تغییرات افزونه…</string>
+    <string name="shared_extensions_refresh_complete">افزونه‌ها تازه‌سازی شدند.</string>
+</resources>

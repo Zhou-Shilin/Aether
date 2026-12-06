@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Soar with local AI.</strong><br>
-  A stunning, localized, highly extensible general-purpose AI Agent for Android, iOS and macOS.
+  A stunning, localized, highly extensible general-purpose AI Agent for Android and iOS.
 </p>
 
 <p align="center">
@@ -44,7 +44,7 @@
 
 > "When the great Peng bird journeys to the Southern Ocean, it flaps the water for three thousand miles, spiraling upward on a whirlwind (*Aether/Fuyao*) to ninety thousand miles, and travels for six months before resting."
 
-**Aether** is dedicated to bringing a modern, local AI Agent experience to mobile and desktop devices (Android, iOS, and macOS). Built on top of the Pi framework, it pairs a minimalist, polished UI with immense extensibility, seamless tool calling, and full extension ecosystem support.
+**Aether** is dedicated to bringing a modern, local AI Agent experience to mobile devices (Android and iOS). Built on top of the Pi framework, it pairs a minimalist, polished UI with immense extensibility, seamless tool calling, and full extension ecosystem support.
 
 ## 🧩 High Extensibility
 
@@ -55,6 +55,7 @@ Aether natively supports loading standard [Pi Extensions](https://github.com/ear
 | **Pi Web Access*** | Web search across 20+ providers (OpenAI, Brave, Exa, Tavily, Perplexity, Gemini, SearXNG), GitHub repo cloning, PDF extraction, and YouTube/video understanding with native settings and transcript cards. | [AetherExtensions/pi-web-access](https://github.com/AetherExtensions/pi-web-access) |
 | **Pi MCP Adapter*** | Model Context Protocol (MCP) gateway supporting Stdio, Streamable HTTP, SSE, and Unix domain sockets with lazy loading, token-saving tool discovery, interactive OAuth authentication, and a visual server management GUI. | [AetherExtensions/pi-mcp-adapter](https://github.com/AetherExtensions/pi-mcp-adapter) |
 | **Pi Subagents*** | Claude Code-style autonomous sub-agents with parallel background execution, mid-run steering, live widget & FleetView cards above the composer, conversation overlay viewer, and `@handle` prompt mentions. | [AetherExtensions/pi-subagents](https://github.com/AetherExtensions/pi-subagents) |
+| **Aether Apps** | Pre-installed Android extension for importing and running hosted web apps, including the Decision Lab demo. | [Built in](extensions/aether-apps) |
 
 *\* means it's an official extension adapted by the Aether team. Add your extension to the list by [submitting a PR](https://github.com/Zhou-Shilin/Aether/pulls).*
 
@@ -84,7 +85,7 @@ Aether's UI and interactions are heavily inspired by excellent, mature applicati
 - **Pi Harness Kernel**: Powered by the Pi framework, providing the widest LLM provider compatibility and a lightweight, highly efficient Agent execution engine.
 - **Extreme Extensibility**: Inherits Pi's complete extension model while providing Aether's proprietary Script Extensions and Native Mods system to deeply customize mobile UI, settings, composer widgets, and runtime behavior.
 - **Built-in Alpine VM**: Includes an automatically installed Alpine Linux environment to run shell commands and tools out of the box.
-- **System File Manager Access** (Android): After initializing Alpine, select **Aether (Alpine)** in the system Files app or SAF document picker's sidebar to browse the environment and `/workspace`, create, edit, rename, delete, or copy files between Alpine and device storage. Changes apply directly to the files used by proot. System mounts such as `/dev`, `/proc`, and `/sys` are excluded.
+- **System File Manager Access**: On Android, browse Alpine through the system Files app or SAF picker using **Aether (Alpine)**. On iOS, add Aether from the Files app's Locations list to browse the Alpine environment and `/workspace`. Both platforms can create, edit, rename, delete, and transfer files; system mounts such as `/dev`, `/proc`, and `/sys` are excluded.
 - **Extensible Host Control**: Supports optional Shizuku and Termux integration for direct device manipulation and automation. (Android only)
 
 

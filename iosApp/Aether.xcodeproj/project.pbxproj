@@ -7,9 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		7B6A15F9953BE9BC4AD2599E /* NativeChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38EE4BC3239DA5F552E1AC05 /* NativeChatView.swift */; };
-		E102CAFE002CAFE002CAFE01 /* NativeSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E102CAFE002CAFE002CAFE02 /* NativeSidebarView.swift */; };
-		D001CAFE001CAFE001CAFE001 /* DuoAgentComputerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D001CAFE001CAFE001CAFE002 /* DuoAgentComputerView.swift */; };
 		08CF4E928C8BE1C146193EAC /* LICENSE.md in Resources */ = {isa = PBXBuildFile; fileRef = 6FB4FBD38ACC21BB9B40C297 /* LICENSE.md */; };
 		0B54DD41A9AC30FF012B8ABC /* libiconv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 3727F800A2CD973EBC5B5911 /* libiconv.tbd */; };
 		1A78A90847EC640B3208317F /* photon_rs_bg.wasm in Resources */ = {isa = PBXBuildFile; fileRef = EFCC03EC1321002A21933610 /* photon_rs_bg.wasm */; };
@@ -19,20 +16,28 @@
 		28EDAD736ACF66FD43ED69CC /* AlpineFileManagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30DB82B5CCA087E5B4B06F89 /* AlpineFileManagerView.swift */; };
 		29422E116B5D611E33AB0B9D /* wasm-polyfill.js in Resources */ = {isa = PBXBuildFile; fileRef = F66BF0C15BAA8020F92F7D0D /* wasm-polyfill.js */; };
 		2A8EED7E02AB8DCCD1890366 /* AetherApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6FA4FCFE0F0081C692280C9 /* AetherApp.swift */; };
+		2F086F63FA6E775218C339A3 /* NativeSkillsAndExtensionsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50D5BD6B68B7820D3D01A1E /* NativeSkillsAndExtensionsViews.swift */; };
 		30AD3919E04F3E59C61327F4 /* extensions in Resources */ = {isa = PBXBuildFile; fileRef = 87E4E38C502B9B9B1C85857F /* extensions */; };
 		30C81A227B16D6CABAF7BAF3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B57B4E3EEEFF797875CB6F3D /* PrivacyInfo.xcprivacy */; };
+		33CBA6140C8673E30EF92338 /* NativeProviderSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CE4FCEF53E319C9A8DF68C2 /* NativeProviderSettingsViews.swift */; };
 		3573907620374C94427D23CD /* LICENSE.IOS in Resources */ = {isa = PBXBuildFile; fileRef = E48205C39A16D1BC63209CA5 /* LICENSE.IOS */; };
+		4749D57D593D6C1E9803B7CD /* NativeAlpineSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 973919C82E6DC52C04502BF2 /* NativeAlpineSettingsViews.swift */; };
 		4ABD7AA1799D98A805AC8334 /* AetherUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C4A84D8FFFDC6934C5070EA /* AetherUITests.swift */; };
 		5260EA11AA36045B2165C752 /* TerminalTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D5A6E7F628EA19B572CD53F /* TerminalTypes.swift */; };
 		53F71DB8B4F7DFC9DDF96CDB /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = EBEDBEDAC4B9C0DC6670F3D7 /* libsqlite3.tbd */; };
+		56ED4AE7BF20FDF47BD7B138 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = CD805E27D5F17E552C567CC2 /* Localizable.strings */; };
 		635948EDA8718FF3FF408733 /* libarchive.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B7445370C9B563C2B17DA6E1 /* libarchive.a */; };
+		639EB3CFE59B9127AB08A900 /* DuoAgentComputerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17125BAB37F9695F1F0AEF7F /* DuoAgentComputerView.swift */; };
+		659EB3E3C684C0CC31C2FE45 /* NativeDeveloperSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FCF6B2444E65A76757813B5 /* NativeDeveloperSettingsViews.swift */; };
 		6E800049932DB1975FB90795 /* FakeFSStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCDDF321D397425AA078ED1C /* FakeFSStore.swift */; };
 		7168581EE98BAD73859B6923 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = 4EA8C16298EDA05F5823001E /* PostHog */; };
 		72BE94061B7B13F4A35C53AF /* NativeSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4153C3FD7DCA6061233E4C81 /* NativeSettingsView.swift */; };
 		7906FB3BC2C49CBFD7B2F794 /* TerminalCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A61DAA537D7CB6C092B8C0C /* TerminalCanvasView.swift */; };
 		7940687B4F74E5160A8EB801 /* root.tar.gz in Resources */ = {isa = PBXBuildFile; fileRef = 95EE05EFD4A21740A10B6F14 /* root.tar.gz */; };
+		7B6A15F9953BE9BC4AD2599E /* NativeChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38EE4BC3239DA5F552E1AC05 /* NativeChatView.swift */; };
 		7D2F37B739B9ED878ED6F0DA /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1106FBE367ED336302C5A936 /* SystemConfiguration.framework */; };
 		8C67241097C756D2BC0EBD70 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 307932EC76CB1B3E8230BE0B /* LICENSE */; };
+		9043D32357A7E65C4FBFA0C4 /* NativeSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9FA4B927F0471A2A4F1AC69 /* NativeSidebarView.swift */; };
 		9188705105B8907E2640F49A /* extension-bridge.mjs in Resources */ = {isa = PBXBuildFile; fileRef = 4B0759D6CB01C983172A15D2 /* extension-bridge.mjs */; };
 		9BC24919848ABF9A73E24CF4 /* FakeFSStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCDDF321D397425AA078ED1C /* FakeFSStore.swift */; };
 		9E6EDED8E588657281641D0D /* Runestone in Frameworks */ = {isa = PBXBuildFile; productRef = 085D4960A657279579F9F912 /* Runestone */; };
@@ -50,9 +55,11 @@
 		C95A4D5886956E5801C13DA5 /* libbz2.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = D05C334CA852B14A36093D07 /* libbz2.tbd */; };
 		CB425A7A27C9C1222CC06CCA /* AetherISHRuntime.m in Sources */ = {isa = PBXBuildFile; fileRef = 6D8ECFC71EF1A7DF279E9E95 /* AetherISHRuntime.m */; };
 		D594FF03125DB507C9A38818 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = D7AE7614B5115E8BA325D41F /* libresolv.tbd */; };
+		D78B586BC4F78534A376A90E /* NativeSettingsLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B3F5479582451A7D5CE8971 /* NativeSettingsLocalization.swift */; };
 		DD8DCE33CB9622BA5C1E8CF3 /* AetherFileProvider.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 464A524053D09517D505CABA /* AetherFileProvider.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		EC617B7B7015EAFA12902F19 /* TerminalBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C144E2F3F6163FCD6F4E718F /* TerminalBuffer.swift */; };
 		ECF24605EA32B181AB66598A /* FakeFSStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29BE8175F732278CF4585431 /* FakeFSStoreTests.swift */; };
+		EF63A509E1FC512CE8541CB5 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 6E885C9F6DB4B454E49B531F /* Localizable.strings */; };
 		F3339E5E7AC4F716F7D2E9E1 /* image-resize-worker.js in Resources */ = {isa = PBXBuildFile; fileRef = A2D67D0AD92E183DE5362738 /* image-resize-worker.js */; };
 		FE54CAF7EED3E1E804AED26F /* TerminalEmulator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6388D45CD209D920D70FD4C6 /* TerminalEmulator.swift */; };
 /* End PBXBuildFile section */
@@ -110,37 +117,41 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		38EE4BC3239DA5F552E1AC05 /* NativeChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatView.swift; sourceTree = "<group>"; };
-		E102CAFE002CAFE002CAFE02 /* NativeSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSidebarView.swift; sourceTree = "<group>"; };
-		D001CAFE001CAFE001CAFE002 /* DuoAgentComputerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoAgentComputerView.swift; sourceTree = "<group>"; };
 		0908A05CCEDE326A36B151FC /* TerminalInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalInputView.swift; sourceTree = "<group>"; };
 		093ABAAD7B72B9ED74843F83 /* libarchive */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; name = libarchive; path = "../third_party/ish-arm64/deps/libarchive.xcodeproj"; sourceTree = "<group>"; };
 		1106FBE367ED336302C5A936 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		136A8126D80F2471CFB1013B /* Aether-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Aether-Bridging-Header.h"; sourceTree = "<group>"; };
+		17125BAB37F9695F1F0AEF7F /* DuoAgentComputerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoAgentComputerView.swift; sourceTree = "<group>"; };
 		1A2D0B8F33C4B5DA0835EC57 /* fakefs.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = fakefs.c; path = "../third_party/ish-arm64/tools/fakefs.c"; sourceTree = "<group>"; };
 		1E6D8D2787AE117630F6809F /* AetherTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AetherTerminalView.swift; sourceTree = "<group>"; };
 		25018B4ACE138498A143F29E /* AetherFileProviderTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AetherFileProviderTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		291E7BE178D9B5D3B4C60E04 /* AetherAnalytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AetherAnalytics.swift; sourceTree = "<group>"; };
 		29BE8175F732278CF4585431 /* FakeFSStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeFSStoreTests.swift; sourceTree = "<group>"; };
 		2A7004BB95C901F53D40B60B /* AetherRuntimeHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AetherRuntimeHost.swift; sourceTree = "<group>"; };
+		2B3F5479582451A7D5CE8971 /* NativeSettingsLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSettingsLocalization.swift; sourceTree = "<group>"; };
 		307932EC76CB1B3E8230BE0B /* LICENSE */ = {isa = PBXFileReference; name = LICENSE; path = ../LICENSE; sourceTree = "<group>"; };
 		30DB82B5CCA087E5B4B06F89 /* AlpineFileManagerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlpineFileManagerView.swift; sourceTree = "<group>"; };
 		3727F800A2CD973EBC5B5911 /* libiconv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libiconv.tbd; path = usr/lib/libiconv.tbd; sourceTree = SDKROOT; };
+		38EE4BC3239DA5F552E1AC05 /* NativeChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatView.swift; sourceTree = "<group>"; };
 		3AC09CC7E960E8DBCFBB291A /* FileProviderExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderExtension.swift; sourceTree = "<group>"; };
 		3D5A6E7F628EA19B572CD53F /* TerminalTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalTypes.swift; sourceTree = "<group>"; };
 		4153C3FD7DCA6061233E4C81 /* NativeSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSettingsView.swift; sourceTree = "<group>"; };
 		464A524053D09517D505CABA /* AetherFileProvider.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = AetherFileProvider.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B0759D6CB01C983172A15D2 /* extension-bridge.mjs */ = {isa = PBXFileReference; path = "extension-bridge.mjs"; sourceTree = "<group>"; };
 		509AFB124196AC221A86909F /* ANSIParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ANSIParser.swift; sourceTree = "<group>"; };
+		5CE4FCEF53E319C9A8DF68C2 /* NativeProviderSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeProviderSettingsViews.swift; sourceTree = "<group>"; };
+		5FCF6B2444E65A76757813B5 /* NativeDeveloperSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDeveloperSettingsViews.swift; sourceTree = "<group>"; };
 		6388D45CD209D920D70FD4C6 /* TerminalEmulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalEmulator.swift; sourceTree = "<group>"; };
 		6D191CEE5D2F1B07416BE0FC /* AetherISHRuntime.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AetherISHRuntime.h; sourceTree = "<group>"; };
 		6D8ECFC71EF1A7DF279E9E95 /* AetherISHRuntime.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AetherISHRuntime.m; sourceTree = "<group>"; };
+		6E885C9F6DB4B454E49B531F /* Localizable.strings */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = Localizable.strings; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		6FB4FBD38ACC21BB9B40C297 /* LICENSE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = LICENSE.md; path = "../third_party/ish-arm64/LICENSE.md"; sourceTree = "<group>"; };
 		7C4A84D8FFFDC6934C5070EA /* AetherUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AetherUITests.swift; sourceTree = "<group>"; };
 		7FC3C7F439C89DFF299C3D94 /* bridge.mjs */ = {isa = PBXFileReference; path = bridge.mjs; sourceTree = "<group>"; };
 		87E4E38C502B9B9B1C85857F /* extensions */ = {isa = PBXFileReference; lastKnownFileType = folder; name = extensions; path = Resources/Runtime/extensions; sourceTree = SOURCE_ROOT; };
 		95EE05EFD4A21740A10B6F14 /* root.tar.gz */ = {isa = PBXFileReference; lastKnownFileType = archive.gzip; path = root.tar.gz; sourceTree = "<group>"; };
 		96E90CBF38DF7D085E3CFAEA /* AetherUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AetherUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		973919C82E6DC52C04502BF2 /* NativeAlpineSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAlpineSettingsViews.swift; sourceTree = "<group>"; };
 		9A61DAA537D7CB6C092B8C0C /* TerminalCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalCanvasView.swift; sourceTree = "<group>"; };
 		A28E41D7474D6ABA5E0A522A /* fetch-polyfill.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = "fetch-polyfill.js"; path = "../../third_party/ish-arm64/app/RootfsPatch.bundle/files/lib/fetch-polyfill.js"; sourceTree = "<group>"; };
 		A2D67D0AD92E183DE5362738 /* image-resize-worker.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "image-resize-worker.js"; sourceTree = "<group>"; };
@@ -150,6 +161,7 @@
 		BCDDF321D397425AA078ED1C /* FakeFSStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeFSStore.swift; sourceTree = "<group>"; };
 		C144E2F3F6163FCD6F4E718F /* TerminalBuffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalBuffer.swift; sourceTree = "<group>"; };
 		CAD911AAED3C27F2179F6997 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		CD805E27D5F17E552C567CC2 /* Localizable.strings */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = Localizable.strings; path = fa.lproj/Localizable.strings; sourceTree = "<group>"; };
 		CE1755BDDA0F604686B21930 /* AetherRuntimeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AetherRuntimeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D05C334CA852B14A36093D07 /* libbz2.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libbz2.tbd; path = usr/lib/libbz2.tbd; sourceTree = SDKROOT; };
 		D06A95D54E8485E5FDA7F0BB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -158,9 +170,11 @@
 		DF450430A92471EB5F32CDDE /* THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = THIRD_PARTY_NOTICES.md; path = ../THIRD_PARTY_NOTICES.md; sourceTree = "<group>"; };
 		E48205C39A16D1BC63209CA5 /* LICENSE.IOS */ = {isa = PBXFileReference; name = LICENSE.IOS; path = "../third_party/ish-arm64/LICENSE.IOS"; sourceTree = "<group>"; };
 		E6FA4FCFE0F0081C692280C9 /* AetherApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AetherApp.swift; sourceTree = "<group>"; };
+		E9FA4B927F0471A2A4F1AC69 /* NativeSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSidebarView.swift; sourceTree = "<group>"; };
 		EBEDBEDAC4B9C0DC6670F3D7 /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libsqlite3.tbd; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
 		EF75C9934FCC6B20C304F550 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		EFCC03EC1321002A21933610 /* photon_rs_bg.wasm */ = {isa = PBXFileReference; path = photon_rs_bg.wasm; sourceTree = "<group>"; };
+		F50D5BD6B68B7820D3D01A1E /* NativeSkillsAndExtensionsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSkillsAndExtensionsViews.swift; sourceTree = "<group>"; };
 		F66BF0C15BAA8020F92F7D0D /* wasm-polyfill.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = "wasm-polyfill.js"; path = "../../third_party/ish-arm64/app/RootfsPatch.bundle/files/lib/wasm-polyfill.js"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -231,7 +245,12 @@
 		461743DF061DAAAADBDC72B8 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
+				973919C82E6DC52C04502BF2 /* NativeAlpineSettingsViews.swift */,
+				5FCF6B2444E65A76757813B5 /* NativeDeveloperSettingsViews.swift */,
+				5CE4FCEF53E319C9A8DF68C2 /* NativeProviderSettingsViews.swift */,
+				2B3F5479582451A7D5CE8971 /* NativeSettingsLocalization.swift */,
 				4153C3FD7DCA6061233E4C81 /* NativeSettingsView.swift */,
+				F50D5BD6B68B7820D3D01A1E /* NativeSkillsAndExtensionsViews.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -247,6 +266,7 @@
 		6CB5B6ED690A319EE33626D7 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				A8F2066C0FAA6BF6431BE800 /* Localization */,
 				6F2AD441F3F77B9427B06061 /* Runtime */,
 				D06A95D54E8485E5FDA7F0BB /* Assets.xcassets */,
 				A28E41D7474D6ABA5E0A522A /* fetch-polyfill.js */,
@@ -348,6 +368,15 @@
 			path = Tests;
 			sourceTree = "<group>";
 		};
+		A8F2066C0FAA6BF6431BE800 /* Localization */ = {
+			isa = PBXGroup;
+			children = (
+				CD805E27D5F17E552C567CC2 /* Localizable.strings */,
+				6E885C9F6DB4B454E49B531F /* Localizable.strings */,
+			);
+			path = Localization;
+			sourceTree = "<group>";
+		};
 		AEE74072359394A69EA78B41 /* App */ = {
 			isa = PBXGroup;
 			children = (
@@ -357,10 +386,10 @@
 				136A8126D80F2471CFB1013B /* Aether-Bridging-Header.h */,
 				291E7BE178D9B5D3B4C60E04 /* AetherAnalytics.swift */,
 				E6FA4FCFE0F0081C692280C9 /* AetherApp.swift */,
-				D001CAFE001CAFE001CAFE002 /* DuoAgentComputerView.swift */,
-				38EE4BC3239DA5F552E1AC05 /* NativeChatView.swift */,
-				E102CAFE002CAFE002CAFE02 /* NativeSidebarView.swift */,
 				2A7004BB95C901F53D40B60B /* AetherRuntimeHost.swift */,
+				17125BAB37F9695F1F0AEF7F /* DuoAgentComputerView.swift */,
+				38EE4BC3239DA5F552E1AC05 /* NativeChatView.swift */,
+				E9FA4B927F0471A2A4F1AC69 /* NativeSidebarView.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -544,6 +573,8 @@
 			knownRegions = (
 				Base,
 				en,
+				fa,
+				ru,
 			);
 			mainGroup = 7CCE34B3C0A23C3EA91514B0;
 			minimizedProjectReferenceProxies = 1;
@@ -590,6 +621,8 @@
 				8C67241097C756D2BC0EBD70 /* LICENSE in Resources */,
 				3573907620374C94427D23CD /* LICENSE.IOS in Resources */,
 				08CF4E928C8BE1C146193EAC /* LICENSE.md in Resources */,
+				56ED4AE7BF20FDF47BD7B138 /* Localizable.strings in Resources */,
+				EF63A509E1FC512CE8541CB5 /* Localizable.strings in Resources */,
 				30C81A227B16D6CABAF7BAF3 /* PrivacyInfo.xcprivacy in Resources */,
 				B4115544917270FECC7DD257 /* THIRD_PARTY_NOTICES.md in Resources */,
 				BD7B19718961B28EF1CD680C /* bridge.mjs in Resources */,
@@ -707,14 +740,19 @@
 				BA0AD04141FA1FC28B02B5EA /* ANSIParser.swift in Sources */,
 				C480F0D164C3E764CB6162B0 /* AetherAnalytics.swift in Sources */,
 				2A8EED7E02AB8DCCD1890366 /* AetherApp.swift in Sources */,
-				D001CAFE001CAFE001CAFE001 /* DuoAgentComputerView.swift in Sources */,
-				7B6A15F9953BE9BC4AD2599E /* NativeChatView.swift in Sources */,
-				E102CAFE002CAFE002CAFE01 /* NativeSidebarView.swift in Sources */,
 				CB425A7A27C9C1222CC06CCA /* AetherISHRuntime.m in Sources */,
 				24743FC96595F01836CE4170 /* AetherRuntimeHost.swift in Sources */,
 				A7589EC588F10F987B71198E /* AetherTerminalView.swift in Sources */,
 				28EDAD736ACF66FD43ED69CC /* AlpineFileManagerView.swift in Sources */,
+				639EB3CFE59B9127AB08A900 /* DuoAgentComputerView.swift in Sources */,
+				4749D57D593D6C1E9803B7CD /* NativeAlpineSettingsViews.swift in Sources */,
+				7B6A15F9953BE9BC4AD2599E /* NativeChatView.swift in Sources */,
+				659EB3E3C684C0CC31C2FE45 /* NativeDeveloperSettingsViews.swift in Sources */,
+				33CBA6140C8673E30EF92338 /* NativeProviderSettingsViews.swift in Sources */,
+				D78B586BC4F78534A376A90E /* NativeSettingsLocalization.swift in Sources */,
 				72BE94061B7B13F4A35C53AF /* NativeSettingsView.swift in Sources */,
+				9043D32357A7E65C4FBFA0C4 /* NativeSidebarView.swift in Sources */,
+				2F086F63FA6E775218C339A3 /* NativeSkillsAndExtensionsViews.swift in Sources */,
 				EC617B7B7015EAFA12902F19 /* TerminalBuffer.swift in Sources */,
 				7906FB3BC2C49CBFD7B2F794 /* TerminalCanvasView.swift in Sources */,
 				FE54CAF7EED3E1E804AED26F /* TerminalEmulator.swift in Sources */,

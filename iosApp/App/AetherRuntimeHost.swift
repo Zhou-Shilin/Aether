@@ -1632,6 +1632,15 @@ final class AetherRuntimeHost: NSObject, NativeRuntimeHost, UIDocumentPickerDele
     }
 
     private func installPreinstalledExtensions() throws {
+        let guestBase = "/root/.aether/extensions"
+        let androidOnlyExtension = "aether-apps"
+        let legacyPath = "\(guestBase)/\(androidOnlyExtension)"
+        if runtime.fileExists(legacyPath) {
+            // Keep files from older installations outside the extension scan path.
+            let archive = "/root/.aether/unsupported-extensions"
+            try guestCreateDirectories(archive)
+            try runtime.movePath(legacyPath, toPath: "\(archive)/\(androidOnlyExtension)-\(UUID().uuidString)")
+        }
         let candidates = [
             Bundle.main.url(forResource: "extensions", withExtension: nil),
             Bundle.main.resourceURL?.appendingPathComponent("extensions", isDirectory: true),
@@ -1640,7 +1649,6 @@ final class AetherRuntimeHost: NSObject, NativeRuntimeHost, UIDocumentPickerDele
         guard let sourceDir = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
             return
         }
-        let guestBase = "/root/.aether/extensions"
         try guestCreateDirectories(guestBase)
         let fileManager = FileManager.default
         guard let enumerator = fileManager.enumerator(at: sourceDir, includingPropertiesForKeys: [.isDirectoryKey]) else {
@@ -1651,6 +1659,10 @@ final class AetherRuntimeHost: NSObject, NativeRuntimeHost, UIDocumentPickerDele
             let relativePath = fileURL.path.replacingOccurrences(of: sourceDir.path, with: "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard !relativePath.isEmpty else { continue }
             let topLevelName = relativePath.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+            if topLevelName == androidOnlyExtension {
+                if resourceValues.isDirectory == true { enumerator.skipDescendants() }
+                continue
+            }
             let removalMarker = "/root/.aether/.removed-preinstalled-extensions/\(topLevelName)"
             if runtime.fileExists(removalMarker) {
                 if resourceValues.isDirectory == true { enumerator.skipDescendants() }

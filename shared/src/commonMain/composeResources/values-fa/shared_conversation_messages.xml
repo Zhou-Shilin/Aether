@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shared_chat_thought_process">روند تفکر</string>
+    <string name="shared_chat_previous_response">پاسخ قبلی</string>
+    <string name="shared_chat_next_response">پاسخ بعدی</string>
+    <string name="shared_statistics_cached">ذخیره‌شده در حافظه پنهان</string>
+    <string name="shared_statistics_tokens_per_second">%1$s توکن/ثانیه</string>
+    <string name="shared_tool_web_search">وب</string>
+</resources>

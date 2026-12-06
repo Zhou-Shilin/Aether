@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workspace_scheduled_tasks">کارهای زمان‌بندی‌شده</string>
+    <string name="workspace_skills">مهارت‌ها</string>
+    <string name="workspace_files">فایل‌ها</string>
+    <string name="workspace_terminal">ترمینال</string>
+    <string name="workspace_agent_computer">رایانه عامل</string>
+    <string name="workspace_read_only">فقط‌خواندنی</string>
+    <string name="workspace_auto_switch">دنبال‌کردن خودکار فعالیت عامل</string>
+    <string name="workspace_context">مصرف زمینه</string>
+    <string name="workspace_unknown">نامشخص</string>
+    <string name="workspace_exit_code">کد خروج: %1$d</string>
+    <string name="workspace_execution_interrupted">اجرا متوقف شد</string>
+    <string name="workspace_runtime_not_ready">Alpine آماده نیست. آن را در تنظیمات راه‌اندازی کنید.</string>
+    <string name="workspace_latest_output">آخرین خروجی</string>
+    <string name="workspace_scrollback_limit">خروجی‌های قدیمی‌تر برای رعایت محدودیت تاریخچه پیمایش کوتاه شدند.</string>
+    <string name="workspace_show_computer">نمایش رایانه عامل</string>
+    <string name="workspace_hide_computer">پنهان‌کردن رایانه عامل</string>
+    <string name="workspace_browser">مرورگر</string>
+    <string name="workspace_browser_waiting">در انتظار استفاده عامل از مرورگر.</string>
+</resources>

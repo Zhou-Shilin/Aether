@@ -329,12 +329,16 @@ val copySharedComposeResources = tasks.register<SyncGeneratedSourceDirectory>("c
     from(sharedComposeResourcesDir) {
         include("values*/**")
     }
-    // Escape apostrophes in shared i18n strings for Android's resource parser.
+    // Android's resource parser requires unescaped apostrophes to be escaped.
+    // Leave XML markup intact while escaping text on every line, including
+    // continuation lines of multiline values and apostrophes written as entities.
+    val markupOrApostrophe = Regex("""<[^>]*>|\\*('|&apos;|&#39;|&#x27;)""")
     filter { line ->
-        if (line.trimStart().startsWith("<string ")) {
-            line.replace("'", "\\'").replace("&apos;", "\\'")
-        } else {
-            line
+        markupOrApostrophe.replace(line) { match ->
+            if (match.value.startsWith("<")) match.value else {
+                val slashes = match.value.takeWhile { it == '\\' }
+                slashes + (if (slashes.length % 2 == 0) "\\" else "") + "'"
+            }
         }
     }
     includeEmptyDirs = false

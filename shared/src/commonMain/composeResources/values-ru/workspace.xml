@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workspace_scheduled_tasks">Запланированные задачи</string>
+    <string name="workspace_skills">Навыки</string>
+    <string name="workspace_files">Файлы</string>
+    <string name="workspace_terminal">Терминал</string>
+    <string name="workspace_agent_computer">Компьютер агента</string>
+    <string name="workspace_read_only">Только чтение</string>
+    <string name="workspace_auto_switch">Следовать за действиями агента</string>
+    <string name="workspace_context">Использование контекста</string>
+    <string name="workspace_unknown">Неизвестно</string>
+    <string name="workspace_exit_code">Код завершения: %1$d</string>
+    <string name="workspace_execution_interrupted">Выполнение прервано</string>
+    <string name="workspace_runtime_not_ready">Alpine не готов. Инициализируйте его в настройках.</string>
+    <string name="workspace_latest_output">Последний вывод</string>
+    <string name="workspace_scrollback_limit">Более ранний вывод обрезан до допустимого размера истории прокрутки.</string>
+    <string name="workspace_show_computer">Показать компьютер агента</string>
+    <string name="workspace_hide_computer">Скрыть компьютер агента</string>
+    <string name="workspace_browser">Браузер</string>
+    <string name="workspace_browser_waiting">Ожидание работы агента в браузере.</string>
+</resources>

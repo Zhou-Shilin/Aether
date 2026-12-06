@@ -91,7 +91,7 @@ struct AetherIOSApp: App {
                         presentsAlpineFileManager = true
                     }
                     .sheet(isPresented: $presentsAlpineFileManager) {
-                        DuoAlpineFileManagerView(host: AetherRuntimeHost.shared)
+                        DuoAlpineFileManagerView(host: AetherRuntimeHost.shared, settings: nativeSettings)
                     }
                     .fullScreenCover(isPresented: $presentsTerminal) { NativeAlpineTerminalScreen() }
                     .sheet(isPresented: $presentsSkills) {
@@ -116,7 +116,7 @@ struct AetherIOSApp: App {
                         presentsAlpineFileManager = true
                     }
                     .sheet(isPresented: $presentsAlpineFileManager) {
-                        AlpineFileManagerView(host: AetherRuntimeHost.shared)
+                        AlpineFileManagerView(host: AetherRuntimeHost.shared, settings: nativeSettings)
                     }
                     .sheet(isPresented: $nativeSettings.isPresented) {
                         NativeSettingsView(model: nativeSettings)
@@ -155,8 +155,11 @@ private final class NativeWorkspaceModel: NSObject, ObservableObject, @preconcur
         IosWorkspaceHost.shared.setListener(listener: self)
     }
     func onDuoCapabilityChanged(enabled: Bool) {
-        if enabled { duoController = currentController }
-        DispatchQueue.main.async { [weak self] in self?.isDuo = enabled }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if enabled { self.duoController = self.currentController }
+            self.isDuo = enabled
+        }
     }
     func onComputerSnapshotChanged(snapshotJson: String) {
         DispatchQueue.main.async { [weak self] in self?.computer.receive(snapshotJson) }

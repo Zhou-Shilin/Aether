@@ -10,7 +10,7 @@
 
 真机安装流程：
 
-- Android：先用 `adb devices -l` 确认目标 serial，再执行 `./gradlew :app:assembleDebug --no-daemon` 和 `adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk` 直接覆盖安装正式 APK。默认禁止构建或安装 `app-debug-androidTest.apk` 等测试包；以后不需要安装测试包，除非用户明确要求。安装后必须执行 `adb -s <serial> shell pm path com.baimoqilin.aether`，并用 `dumpsys package` 核对版本信息。多设备环境禁止使用不带 `-s` 的 `adb install`。
+- Android：先用 `adb devices -l` 确认目标 serial，再执行 `./gradlew :app:assembleDebug --no-daemon` 和 `adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk` 直接覆盖安装正式 APK。默认禁止构建或安装 `app-debug-androidTest.apk` 等测试包；以后不需要安装测试包，除非用户明确要求。Debug 包名为 `com.baimoqilin.aether.debug`，安装后必须执行 `adb -s <serial> shell pm path com.baimoqilin.aether.debug`，并用 `dumpsys package` 核对版本信息。多设备环境禁止使用不带 `-s` 的 `adb install`。
 - iOS 设备发现优先使用 `xcrun devicectl list devices`；`xctrace list devices` 可能把通过 CoreDevice 可用的设备显示为 Offline。用 `xcrun devicectl device info details --device <CoreDevice ID>` 获取实际 UDID、系统版本和 Developer Mode 状态。
 - Xcode 16 及后续版本的 provisioning profile 可能位于 `~/Library/Developer/Xcode/UserData/Provisioning Profiles/`，不能只检查旧的 `~/Library/MobileDevice/Provisioning Profiles/`。用 `security cms -D -i <profile> | plutil -p -` 核对 Team ID、application identifier、有效期和 `ProvisionedDevices`；证书名称括号中的字符串不是 Team ID，Team ID 应读取 profile 的 `TeamIdentifier` 或 Xcode 的 `IDEProvisioningTeams`。
 - iOS Debug 真机构建使用自动签名：`xcodebuild -project iosApp/Aether.xcodeproj -scheme Aether -configuration Debug -sdk iphoneos -destination 'id=<CoreDevice ID>' -derivedDataPath "$HOME/Library/Developer/Xcode/DerivedData/Aether-device" DEVELOPMENT_TEAM=<Team ID> CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY='Apple Development' build`。Xcode 管理型 profile 不得与 `CODE_SIGN_STYLE=Manual` 混用。Team ID 只通过本次命令传入，不写入项目配置。

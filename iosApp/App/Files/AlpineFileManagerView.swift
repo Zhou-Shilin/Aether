@@ -47,13 +47,14 @@ struct AlpineFileEntry: Identifiable, Hashable {
 struct AlpineFileManagerView: View {
     @Environment(\.dismiss) private var dismiss
     let host: AetherRuntimeHost
+    @ObservedObject var settings: NativeSettingsModel
 
     var body: some View {
         NavigationStack {
-            AlpineDirectoryView(host: host, path: "/")
+            AlpineDirectoryView(host: host, path: "/", settings: settings)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { dismiss() }
+                        Button(settings.text("Done", "完成")) { dismiss() }
                     }
                 }
         }
@@ -66,6 +67,7 @@ struct DuoAlpineFileManagerView: View {
     @State private var preferredColumn = NavigationSplitViewColumn.sidebar
     @State private var fileModels: [String: AlpineFileModel] = [:]
     let host: AetherRuntimeHost
+    @ObservedObject var settings: NativeSettingsModel
 
     private func open(_ entry: AlpineFileEntry) {
         if fileModels[entry.path] == nil { fileModels[entry.path] = AlpineFileModel(host: host, entry: entry) }
@@ -76,16 +78,16 @@ struct DuoAlpineFileManagerView: View {
     var body: some View {
         NavigationSplitView(preferredCompactColumn: $preferredColumn) {
             NavigationStack {
-                AlpineDirectoryView(host: host, path: "/", onOpenFile: open)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+                AlpineDirectoryView(host: host, path: "/", settings: settings, onOpenFile: open)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button(settings.text("Done", "完成")) { dismiss() } } }
             }
             .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
         } detail: {
             NavigationStack {
                 if let entry = selectedFile, let model = fileModels[entry.path] {
-                    AlpineFileView(model: model).id(entry.path)
+                    AlpineFileView(model: model, settings: settings).id(entry.path)
                 } else {
-                    ContentUnavailableView("Select a file", systemImage: "doc.text")
+                    ContentUnavailableView(settings.text("Select a file", "选择文件"), systemImage: "doc.text")
                 }
             }
         }
@@ -112,10 +114,12 @@ private final class AlpineDirectoryModel: ObservableObject {
 
     let host: AetherRuntimeHost
     let path: String
+    let settings: NativeSettingsModel
 
-    init(host: AetherRuntimeHost, path: String) {
+    init(host: AetherRuntimeHost, path: String, settings: NativeSettingsModel) {
         self.host = host
         self.path = path
+        self.settings = settings
     }
 
     func load() {
@@ -211,7 +215,8 @@ private final class AlpineDirectoryModel: ObservableObject {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, value != ".", value != "..", !value.contains("/") else { return nil }
         guard !entries.contains(where: { $0.name == value && $0.id != entry?.id }) else {
-            errorMessage = "An item named \(value) already exists."
+            errorMessage = settings.text("An item named %@ already exists.", "已存在名为 %@ 的项目。")
+                .replacingOccurrences(of: "%@", with: value)
             return nil
         }
         return value
@@ -227,6 +232,7 @@ private struct AlpineDirectoryView: View {
     private enum ImportKind { case files, folder }
 
     private let onOpenFile: ((AlpineFileEntry) -> Void)?
+    @ObservedObject private var settings: NativeSettingsModel
     @StateObject private var model: AlpineDirectoryModel
     @State private var query = ""
     @State private var newItemKind: NewItemKind?
@@ -235,9 +241,10 @@ private struct AlpineDirectoryView: View {
     @State private var pendingDeletion: AlpineFileEntry?
     @State private var importKind: ImportKind?
 
-    init(host: AetherRuntimeHost, path: String, onOpenFile: ((AlpineFileEntry) -> Void)? = nil) {
+    init(host: AetherRuntimeHost, path: String, settings: NativeSettingsModel, onOpenFile: ((AlpineFileEntry) -> Void)? = nil) {
         self.onOpenFile = onOpenFile
-        _model = StateObject(wrappedValue: AlpineDirectoryModel(host: host, path: path))
+        self.settings = settings
+        _model = StateObject(wrappedValue: AlpineDirectoryModel(host: host, path: path, settings: settings))
     }
 
     var body: some View {
@@ -246,9 +253,12 @@ private struct AlpineDirectoryView: View {
                 ProgressView()
             } else if model.visibleEntries(matching: query).isEmpty {
                 ContentUnavailableView(
-                    query.isEmpty ? "Empty Folder" : "No Results",
+                    query.isEmpty ? settings.text("Empty Folder", "文件夹为空") : settings.text("No Results", "没有结果"),
                     systemImage: query.isEmpty ? "folder" : "magnifyingglass",
-                    description: query.isEmpty ? nil : Text("No files match \"\(query)\".")
+                    description: query.isEmpty ? nil : Text(
+                        settings.text("No files match \"%@\".", "没有与“%@”匹配的文件。")
+                            .replacingOccurrences(of: "%@", with: query)
+                    )
                 )
             } else {
                 List(model.visibleEntries(matching: query)) { entry in
@@ -258,26 +268,26 @@ private struct AlpineDirectoryView: View {
                         } else {
                             NavigationLink {
                                 if entry.isDirectory {
-                                    AlpineDirectoryView(host: model.host, path: entry.path, onOpenFile: onOpenFile)
-                                } else { AlpineFileView(host: model.host, entry: entry) }
+                                    AlpineDirectoryView(host: model.host, path: entry.path, settings: settings, onOpenFile: onOpenFile)
+                                } else { AlpineFileView(host: model.host, entry: entry, settings: settings) }
                             } label: { AlpineFileRow(entry: entry) }
                         }
                     }
                     .contextMenu {
                         if !entry.isDirectory, let onOpenFile {
-                            Button { onOpenFile(entry) } label: { Label("Open", systemImage: "doc") }
+                            Button { onOpenFile(entry) } label: { Label(settings.text("Open", "打开"), systemImage: "doc") }
                         } else {
                             NavigationLink {
                                 if entry.isDirectory {
-                                    AlpineDirectoryView(host: model.host, path: entry.path, onOpenFile: onOpenFile)
-                                } else { AlpineFileView(host: model.host, entry: entry) }
-                            } label: { Label("Open", systemImage: entry.isDirectory ? "folder" : "doc") }
+                                    AlpineDirectoryView(host: model.host, path: entry.path, settings: settings, onOpenFile: onOpenFile)
+                                } else { AlpineFileView(host: model.host, entry: entry, settings: settings) }
+                            } label: { Label(settings.text("Open", "打开"), systemImage: entry.isDirectory ? "folder" : "doc") }
                         }
                         if !entry.isDirectory {
                             Button {
                                 model.download(entry, openWithOtherApp: true)
                             } label: {
-                                Label("Open with Another App", systemImage: "square.and.arrow.up")
+                                Label(settings.text("Open with Another App", "用其他应用打开"), systemImage: "square.and.arrow.up")
                             }
                             .disabled(model.isExporting)
                         }
@@ -285,31 +295,31 @@ private struct AlpineDirectoryView: View {
                             renamedEntry = entry
                             draftName = entry.name
                         } label: {
-                            Label("Rename", systemImage: "pencil")
+                            Label(settings.text("Rename", "重命名"), systemImage: "pencil")
                         }
                         if !entry.isDirectory {
                             Button {
                                 model.download(entry)
                             } label: {
-                                Label("Download", systemImage: "arrow.down.circle")
+                                Label(settings.text("Download", "下载"), systemImage: "arrow.down.circle")
                             }
                             .disabled(model.isExporting)
                         }
                         Button(role: .destructive) {
                             pendingDeletion = entry
                         } label: {
-                            Label("Delete", systemImage: "trash")
+                            Label(settings.text("Delete", "删除"), systemImage: "trash")
                         }
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) { pendingDeletion = entry } label: {
-                            Label("Delete", systemImage: "trash")
+                            Label(settings.text("Delete", "删除"), systemImage: "trash")
                         }
                         Button {
                             renamedEntry = entry
                             draftName = entry.name
                         } label: {
-                            Label("Rename", systemImage: "pencil")
+                            Label(settings.text("Rename", "重命名"), systemImage: "pencil")
                         }
                         .tint(.orange)
                     }
@@ -318,24 +328,24 @@ private struct AlpineDirectoryView: View {
                 .refreshable { model.load() }
             }
         }
-        .navigationTitle(model.path == "/" ? "Alpine" : URL(fileURLWithPath: model.path).lastPathComponent)
+        .navigationTitle(model.path == "/" ? settings.text("Alpine", "Alpine") : URL(fileURLWithPath: model.path).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search this folder")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: settings.text("Search this folder", "搜索此文件夹"))
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu {
-                    Picker("Sort", selection: $model.sortOrder) {
+                    Picker(settings.text("Sort", "排序"), selection: $model.sortOrder) {
                         ForEach(AlpineDirectoryModel.SortOrder.allCases) { order in
-                            Text(order.rawValue).tag(order)
+                            Text(settings.text(order.rawValue, order.rawValue == "Name" ? "名称" : order.rawValue == "Date" ? "日期" : "大小")).tag(order)
                         }
                     }
                     Button { model.load() } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
+                        Label(settings.text("Refresh", "刷新"), systemImage: "arrow.clockwise")
                     }
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                 }
-                .accessibilityLabel("View options")
+                .accessibilityLabel(settings.text("View options", "视图选项"))
 
                 if model.isImporting {
                     ProgressView()
@@ -346,28 +356,28 @@ private struct AlpineDirectoryView: View {
                             draftName = ""
                             newItemKind = .file
                         } label: {
-                            Label("New File", systemImage: "doc.badge.plus")
+                            Label(settings.text("New File", "新建文件"), systemImage: "doc.badge.plus")
                         }
                         Button {
                             draftName = ""
                             newItemKind = .folder
                         } label: {
-                            Label("New Folder", systemImage: "folder.badge.plus")
+                            Label(settings.text("New Folder", "新建文件夹"), systemImage: "folder.badge.plus")
                         }
                         Button {
                             importKind = .files
                         } label: {
-                            Label("Import Files", systemImage: "square.and.arrow.down")
+                            Label(settings.text("Import Files", "导入文件"), systemImage: "square.and.arrow.down")
                         }
                         Button {
                             importKind = .folder
                         } label: {
-                            Label("Import Folder", systemImage: "square.and.arrow.down")
+                            Label(settings.text("Import Folder", "导入文件夹"), systemImage: "square.and.arrow.down")
                         }
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Create")
+                    .accessibilityLabel(settings.text("Create", "新建"))
                 }
             }
         }
@@ -386,55 +396,56 @@ private struct AlpineDirectoryView: View {
             case let .failure(error): model.errorMessage = error.localizedDescription
             }
         }
-        .alert(newItemKind == .folder ? "New Folder" : "New File", isPresented: Binding(
+        .alert(newItemKind == .folder ? settings.text("New Folder", "新建文件夹") : settings.text("New File", "新建文件"), isPresented: Binding(
             get: { newItemKind != nil },
             set: { if !$0 { newItemKind = nil } }
         )) {
-            TextField("Name", text: $draftName)
-            Button("Create") {
+            TextField(settings.text("Name", "名称"), text: $draftName)
+            Button(settings.text("Create", "新建")) {
                 guard let kind = newItemKind, let name = model.validateName(draftName) else { return }
                 model.create(name: name, directory: kind == .folder)
                 newItemKind = nil
             }
-            Button("Cancel", role: .cancel) { newItemKind = nil }
+            Button(settings.text("Cancel", "取消"), role: .cancel) { newItemKind = nil }
         }
-        .alert("Rename", isPresented: Binding(
+        .alert(settings.text("Rename", "重命名"), isPresented: Binding(
             get: { renamedEntry != nil },
             set: { if !$0 { renamedEntry = nil } }
         )) {
-            TextField("Name", text: $draftName)
-            Button("Rename") {
+            TextField(settings.text("Name", "名称"), text: $draftName)
+            Button(settings.text("Rename", "重命名")) {
                 guard let entry = renamedEntry, let name = model.validateName(draftName, excluding: entry) else { return }
                 if name != entry.name { model.rename(entry, to: name) }
                 renamedEntry = nil
             }
-            Button("Cancel", role: .cancel) { renamedEntry = nil }
+            Button(settings.text("Cancel", "取消"), role: .cancel) { renamedEntry = nil }
         }
         .confirmationDialog(
-            "Delete \(pendingDeletion?.name ?? "item")?",
+            settings.text("Delete %@?", "删除 %@？")
+                .replacingOccurrences(of: "%@", with: pendingDeletion?.name ?? settings.text("item", "项目")),
             isPresented: Binding(
                 get: { pendingDeletion != nil },
                 set: { if !$0 { pendingDeletion = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("Delete", role: .destructive) {
+            Button(settings.text("Delete", "删除"), role: .destructive) {
                 if let entry = pendingDeletion { model.delete(entry) }
                 pendingDeletion = nil
             }
-            Button("Cancel", role: .cancel) { pendingDeletion = nil }
+            Button(settings.text("Cancel", "取消"), role: .cancel) { pendingDeletion = nil }
         } message: {
             if pendingDeletion?.isDirectory == true {
-                Text("The folder and all of its contents will be permanently deleted.")
+                Text(settings.text("The folder and all of its contents will be permanently deleted.", "此文件夹及其中所有内容都将被永久删除。"))
             }
         }
-        .alert("File Operation Failed", isPresented: Binding(
+        .alert(settings.text("File Operation Failed", "文件操作失败"), isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
         )) {
-            Button("OK") { model.errorMessage = nil }
+            Button(settings.text("OK", "确定")) { model.errorMessage = nil }
         } message: {
-            Text(model.errorMessage ?? "Unknown error")
+            Text(model.errorMessage ?? settings.text("Unknown error", "未知错误"))
         }
     }
 }
@@ -572,13 +583,16 @@ private final class AlpineFileModel: ObservableObject {
 
 private struct AlpineFileView: View {
     @StateObject private var model: AlpineFileModel
+    @ObservedObject private var settings: NativeSettingsModel
 
-    init(model: AlpineFileModel) {
+    init(model: AlpineFileModel, settings: NativeSettingsModel) {
         _model = StateObject(wrappedValue: model)
+        self.settings = settings
     }
 
-    init(host: AetherRuntimeHost, entry: AlpineFileEntry) {
+    init(host: AetherRuntimeHost, entry: AlpineFileEntry, settings: NativeSettingsModel) {
         _model = StateObject(wrappedValue: AlpineFileModel(host: host, entry: entry))
+        self.settings = settings
     }
 
     var body: some View {
@@ -598,15 +612,18 @@ private struct AlpineFileView: View {
             } else if let data = model.data, !data.contains(0),
                       model.allowsTextEditing, let text = String(data: data, encoding: .utf8) {
                 if IosWorkspaceHost.shared.duoEnabled {
-                    DuoRunestoneEditorScreen(model: model, initialText: text)
+                    DuoRunestoneEditorScreen(model: model, initialText: text, settings: settings)
                 } else {
-                    RunestoneEditorScreen(model: model, initialText: text)
+                    RunestoneEditorScreen(model: model, initialText: text, settings: settings)
                 }
             } else {
                 ContentUnavailableView(
-                    "Preview Unavailable",
+                    settings.text("Preview Unavailable", "无法预览"),
                     systemImage: "doc.questionmark",
-                    description: Text("This format cannot be previewed on this device. You can download it from the file menu.")
+                    description: Text(settings.text(
+                        "This format cannot be previewed on this device. You can download it from the file menu.",
+                        "此设备无法预览该格式。你可以从文件菜单下载它。"
+                    ))
                 )
             }
         }
@@ -617,18 +634,18 @@ private struct AlpineFileView: View {
                 Button { model.openWithOtherApp() } label: {
                     Image(systemName: "square.and.arrow.up")
                 }
-                .accessibilityLabel("Open with Another App")
+                .accessibilityLabel(settings.text("Open with Another App", "用其他应用打开"))
                 .disabled(model.isOpeningExternally)
             }
         }
         .task { if model.data == nil { model.load() } }
-        .alert("Unable to Open File", isPresented: Binding(
+        .alert(settings.text("Unable to Open File", "无法打开文件"), isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
         )) {
-            Button("OK") { model.errorMessage = nil }
+            Button(settings.text("OK", "确定")) { model.errorMessage = nil }
         } message: {
-            Text(model.errorMessage ?? "Unknown error")
+            Text(model.errorMessage ?? settings.text("Unknown error", "未知错误"))
         }
     }
 }
@@ -663,12 +680,14 @@ private struct AlpineQuickLookPreview: UIViewControllerRepresentable {
 
 private struct RunestoneEditorScreen: View {
     @ObservedObject var model: AlpineFileModel
+    @ObservedObject var settings: NativeSettingsModel
     @State private var text: String
     @State private var savedText: String
     @State private var wrapsLines = false
 
-    init(model: AlpineFileModel, initialText: String) {
+    init(model: AlpineFileModel, initialText: String, settings: NativeSettingsModel) {
         self.model = model
+        self.settings = settings
         _text = State(initialValue: initialText)
         _savedText = State(initialValue: initialText)
     }
@@ -681,7 +700,7 @@ private struct RunestoneEditorScreen: View {
                     Button { wrapsLines.toggle() } label: {
                         Image(systemName: wrapsLines ? "text.word.spacing" : "arrow.left.and.right.text.vertical")
                     }
-                    .accessibilityLabel(wrapsLines ? "Disable line wrapping" : "Enable line wrapping")
+                    .accessibilityLabel(settings.text(wrapsLines ? "Disable line wrapping" : "Enable line wrapping", wrapsLines ? "关闭自动换行" : "开启自动换行"))
 
                     Button {
                         model.save(text: text) { saved in
@@ -695,7 +714,7 @@ private struct RunestoneEditorScreen: View {
                         }
                     }
                     .disabled(model.isSaving || text == savedText)
-                    .accessibilityLabel("Save")
+                    .accessibilityLabel(settings.text("Save", "保存"))
                 }
             }
     }
@@ -703,12 +722,14 @@ private struct RunestoneEditorScreen: View {
 
 private struct DuoRunestoneEditorScreen: View {
     @ObservedObject var model: AlpineFileModel
+    @ObservedObject var settings: NativeSettingsModel
     private var text: String { model.draftText ?? String(data: model.data ?? Data(), encoding: .utf8) ?? "" }
     private var textBinding: Binding<String> { Binding(get: { text }, set: { model.draftText = $0 }) }
     private var savedText: String { String(data: model.data ?? Data(), encoding: .utf8) ?? "" }
 
-    init(model: AlpineFileModel, initialText: String) {
+    init(model: AlpineFileModel, initialText: String, settings: NativeSettingsModel) {
         self.model = model
+        self.settings = settings
 
     }
 
@@ -720,7 +741,7 @@ private struct DuoRunestoneEditorScreen: View {
                     Button { model.wrapsLines.toggle() } label: {
                         Image(systemName: model.wrapsLines ? "text.word.spacing" : "arrow.left.and.right.text.vertical")
                     }
-                    .accessibilityLabel(model.wrapsLines ? "Disable line wrapping" : "Enable line wrapping")
+                    .accessibilityLabel(settings.text(model.wrapsLines ? "Disable line wrapping" : "Enable line wrapping", model.wrapsLines ? "关闭自动换行" : "开启自动换行"))
 
                     Button {
                         let snapshot = text
@@ -735,7 +756,7 @@ private struct DuoRunestoneEditorScreen: View {
                         }
                     }
                     .disabled(model.isSaving || text == savedText)
-                    .accessibilityLabel("Save")
+                    .accessibilityLabel(settings.text("Save", "保存"))
                 }
             }
     }

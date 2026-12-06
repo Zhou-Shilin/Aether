@@ -1,6 +1,7 @@
 #import "AetherISHRuntime.h"
 
 @import FileProvider;
+@import QuartzCore;
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -585,22 +586,38 @@ static void AetherISHDie(const char *message) {
     dispatch_group_enter(process.readerGroup);
     dispatch_async(self.outputQueue, ^{
         uint8_t buffer[8192];
+        NSMutableData *pendingOutput = [NSMutableData data];
+        __block CFTimeInterval lastDelivery = CACurrentMediaTime();
+        const CFTimeInterval deliveryInterval = 1.0 / 60.0;
+        const NSUInteger maximumPendingBytes = 64 * 1024;
+        void (^flushPendingOutput)(void) = ^{
+            if (pendingOutput.length == 0) return;
+            NSData *data = [pendingOutput copy];
+            [pendingOutput setLength:0];
+            lastDelivery = CACurrentMediaTime();
+            dispatch_async(dispatch_get_main_queue(), ^{ block(data); });
+        };
         int idleReadsAfterExit = 0;
         while (true) {
             ssize_t count = read(descriptor, buffer, sizeof(buffer));
             if (count > 0) {
                 idleReadsAfterExit = 0;
-                NSData *data = [NSData dataWithBytes:buffer length:(NSUInteger)count];
-                dispatch_async(dispatch_get_main_queue(), ^{ block(data); });
+                [pendingOutput appendBytes:buffer length:(NSUInteger)count];
+                CFTimeInterval now = CACurrentMediaTime();
+                if (pendingOutput.length >= maximumPendingBytes || now - lastDelivery >= deliveryInterval) {
+                    flushPendingOutput();
+                }
             } else if (count == 0) {
                 break;
             } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                if (CACurrentMediaTime() - lastDelivery >= deliveryInterval) flushPendingOutput();
                 if (process.completed && ++idleReadsAfterExit >= 2) break;
                 usleep(10000);
             } else {
                 break;
             }
         }
+        flushPendingOutput();
         dispatch_group_leave(process.readerGroup);
     });
 }

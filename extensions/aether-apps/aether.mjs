@@ -75,6 +75,11 @@ async function uploadZipToHostedApps(api, { id, label, version, buffer, sha256 }
 }
 
 export const activateAether = async (api) => {
+  // Older iOS installs may still have a copy of this extension. Check the
+  // registry before registering any UI. Android keeps the service registered
+  // even when hosting is disabled, so its enable toggle stays available.
+  const { services } = await api.services.list();
+  if (!services?.some((service) => service === "hosted_apps" || service?.id === "hosted_apps")) return;
   const ui = api.ui;
   const activeRequests = new Map();
   const state = {

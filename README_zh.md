@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Soar with local AI.</strong><br>
-  高颜值、高扩展性、本地化的跨平台通用 AI Agent（Android / iOS / macOS）
+  高颜值、高扩展性、本地化的跨平台通用 AI Agent（Android / iOS）
 </p>
 
 <p align="center">
@@ -49,7 +49,7 @@
 
 > 鹏之徙于南冥也，水击三千里，抟扶摇而上者九万里，去以六月息者也。
 
-**Aether 扶摇** 致力于为移动端及桌面设备（Android、iOS、macOS）提供现代化的本地 AI Agent 体验。基于 Pi 框架内核，在保持极简轻量 UI 的同时，提供了极其强大的扩展性与无缝的工具调用体验。
+**Aether 扶摇** 致力于为移动设备（Android、iOS）提供现代化的本地 AI Agent 体验。基于 Pi 框架内核，在保持极简轻量 UI 的同时，提供了极其强大的扩展性与无缝的工具调用体验。
 
 ## 🧩 极高扩展性
 
@@ -60,6 +60,7 @@ Aether 原生兼容并支持加载标准 [Pi 扩展](https://github.com/earendil
 | **Pi Web Access*** | 支持 20+ 搜索引擎（OpenAI、Brave、Exa、Tavily、Perplexity、Gemini、SearXNG 等）的联网搜索、网页正文提取、GitHub 仓库克隆、PDF 提取及 YouTube / 本地视频理解，内置原生设置分类页与对话卡片。 | [AetherExtensions/pi-web-access](https://github.com/AetherExtensions/pi-web-access) |
 | **Pi MCP Adapter*** | 模型上下文协议（MCP）适配网关，支持 Stdio、Streamable HTTP、SSE 与 Unix Socket 传输，具备懒加载与节约上下文的工具发现机制、交互式 OAuth 授权以及可视化服务器管理界面。 | [AetherExtensions/pi-mcp-adapter](https://github.com/AetherExtensions/pi-mcp-adapter) |
 | **Pi Subagents*** | 类 Claude Code 的自主子 Agent 体系，支持并发后台执行、运行中实时 Steering 引导、输入框上方实时进度 Widget / FleetView 卡片、浮层对话查看器及 `@handle` 提示词定向派发。 | [AetherExtensions/pi-subagents](https://github.com/AetherExtensions/pi-subagents) |
+| **Aether Apps** | 预装的 Android 扩展，可导入并运行托管 Web 应用，并提供 Decision Lab 演示应用。 | [内置扩展](extensions/aether-apps) |
 
 *\* 表示由 Aether 官方团队适配的扩展。欢迎 [提交 PR](https://github.com/Zhou-Shilin/Aether/pulls) 将您的扩展加入列表。*
 
@@ -89,7 +90,7 @@ Aether 的 UI 和交互大量参考了 ChatGPT、Codex CLI/App、Gemini、Poco A
 - **Pi Harness 内核**: 采用 Pi 框架，拥有最广泛的 Model Provider 兼容性，以及最轻量、最高效的 Agent 执行引擎。
 - **极致的可扩展性**: 原生继承 Pi 的强大扩展体系，并提供独有的 Aether Script Extensions 与 Native Mods，支持深度定制移动端 UI、原生设置页、输入框组件与运行逻辑。
 - **内置 Alpine 虚拟机**: 自动安装 Alpine Linux 运行环境，开箱即用，支持各种 Linux 工具与命令行操作。
-- **系统文件管理器接入**（Android）: 初始化 Alpine 后，在系统“文件”或 SAF 文件选择器侧栏选择 **Aether（Alpine）**，即可浏览环境目录和 `/workspace`，新建、编辑、重命名、删除文件，或与手机存储互相复制。修改直接作用于 proot 使用的文件；`/dev`、`/proc`、`/sys` 等系统挂载不对外提供。
+- **系统文件管理器接入**: Android 可在系统“文件”或 SAF 文件选择器中通过 **Aether（Alpine）** 浏览 Alpine；iOS 可在“文件”App 的“位置”中添加 Aether。两端都能浏览 Alpine 环境和 `/workspace`、新建、编辑、重命名、删除及传输文件；`/dev`、`/proc`、`/sys` 等系统挂载不对外提供。
 - **扩展主机控制**: 支持可选的 Shizuku 与 Termux 扩展，用于直接操纵和控制手机系统。（仅限 Android）
 
 

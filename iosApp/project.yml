@@ -33,6 +33,8 @@ targets:
         group: iSH Runtime
       - path: Resources/Assets.xcassets
         buildPhase: resources
+      - path: Resources/Localization
+        buildPhase: resources
       - path: Resources/Runtime/bridge.mjs
       - path: Resources/Runtime/extension-bridge.mjs
         buildPhase: resources
