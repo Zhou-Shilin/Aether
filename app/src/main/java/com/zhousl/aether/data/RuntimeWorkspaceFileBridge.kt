@@ -210,7 +210,7 @@ class RuntimeWorkspaceFileBridge(
         displayName: String,
         onProgress: (WorkspaceImportProgress) -> Unit,
     ): Result<ImportedWorkspaceFile> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             require(alpineRuntime.inspectSetup().isReady) { "Alpine runtime is not ready." }
             val safeFileName = buildRuntimeWorkspaceFileName(attachmentId, displayName)
             val destinationPath = "${alpineRuntime.workspaceRoot}/uploads/$safeFileName"

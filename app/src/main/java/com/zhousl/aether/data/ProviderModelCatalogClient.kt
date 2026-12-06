@@ -1,6 +1,7 @@
 package com.zhousl.aether.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -58,7 +59,7 @@ object ProviderModelCatalogClient {
     ): FetchModelsResult = withContext(Dispatchers.IO) {
         try {
             val definition = PiProviderCatalog.resolve(config.piProviderId)
-            val providerModels = runCatching { fetchProviderModels(config) }.getOrElse { error ->
+            val providerModels = runCatchingCancellable { fetchProviderModels(config) }.getOrElse { error ->
                 FetchModelsResult(emptyList(), error.message ?: "Unable to fetch models.")
             }
             if (providerModels.models.isNotEmpty()) return@withContext providerModels
@@ -68,6 +69,8 @@ object ProviderModelCatalogClient {
                 models = emptyList(),
                 error = providerModels.error ?: publicModels.error,
             )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
         } catch (e: Exception) {
             FetchModelsResult(emptyList(), e.message ?: "Unknown error")
         }
@@ -75,13 +78,13 @@ object ProviderModelCatalogClient {
 
     suspend fun fetchPublicThinkingCatalog(options: List<ProviderModelOption>): PublicCatalogThinkingResult =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runCatchingCancellable {
                 val connection = URL("https://models.dev/catalog.json").openConnection() as HttpURLConnection
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 20_000
                 try {
-                    if (connection.responseCode != 200) return@runCatching PublicCatalogThinkingResult()
+                    if (connection.responseCode != 200) return@runCatchingCancellable PublicCatalogThinkingResult()
                     publicCatalogThinkingResult(
                         connection.inputStream.bufferedReader().readText(),
                         options,

@@ -89,7 +89,7 @@ class AlpineChromeController(
         val arguments = runCatching { JSONObject(argumentsJson) }.getOrNull()
             ?: return@withLock errorResult("Arguments were not valid JSON.")
         val action = arguments.optString("action").trim().lowercase()
-        runCatching {
+        runCatchingCancellable {
             when (action) {
                 "start" -> {
                     ensureStarted()
@@ -264,14 +264,14 @@ class AlpineChromeController(
         }
     }
 
-    suspend fun startBrowser(): Result<Unit> = runCatching {
+    suspend fun startBrowser(): Result<Unit> = runCatchingCancellable {
         operationMutex.withLock {
             ensureStarted()
             capturePreview()
         }
     }
 
-    suspend fun shouldShowKeyboardAfterClick(x: Int, y: Int): Result<Boolean> = runCatching {
+    suspend fun shouldShowKeyboardAfterClick(x: Int, y: Int): Result<Boolean> = runCatchingCancellable {
         operationMutex.withLock {
             ensureStarted()
             if (y in ChromeBrowserUiKeyboardMinY..ChromeBrowserUiKeyboardMaxY) {
@@ -309,7 +309,7 @@ class AlpineChromeController(
         }
     }
 
-    suspend fun stop(): Result<Unit> = runCatching {
+    suspend fun stop(): Result<Unit> = runCatchingCancellable {
         operationMutex.withLock { stopLocked() }
     }
 
@@ -431,7 +431,7 @@ class AlpineChromeController(
                     )
                 )
             }
-            runCatching {
+            runCatchingCancellable {
                 requestNoVncPage()
                 requestVncPort()
             }.onSuccess {
@@ -471,7 +471,7 @@ class AlpineChromeController(
                 delay(100)
                 error(chromeProcessFailureMessage("Chromium exited before CDP became available."))
             }
-            runCatching {
+            runCatchingCancellable {
                 requestJsonArray("http://127.0.0.1:$ChromeCdpPort/json/list")
             }.onSuccess { targets ->
                 for (index in 0 until targets.length()) {

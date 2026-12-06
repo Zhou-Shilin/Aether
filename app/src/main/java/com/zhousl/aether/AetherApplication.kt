@@ -29,6 +29,7 @@ import com.zhousl.aether.data.ScheduledTaskScheduler
 import com.zhousl.aether.data.SessionExecutionManager
 import com.zhousl.aether.data.SettingsRepository
 import com.zhousl.aether.data.WorkspaceFileBridge
+import com.zhousl.aether.data.runCatchingCancellable
 import com.zhousl.aether.data.pi.PiCompletionClient
 import com.zhousl.aether.data.pi.PiAgentRunner
 import com.zhousl.aether.data.pi.PiKernelBridge
@@ -39,6 +40,7 @@ import com.zhousl.aether.runtime.TermuxRuntime
 import com.zhousl.aether.termux.TermuxBashTool
 import com.zhousl.aether.termux.TermuxRuntimeOperations
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -337,7 +339,7 @@ class AetherAppRuntime(
     private suspend fun startScheduledTaskFromAlarm(task: ScheduledTask): Boolean {
         return try {
             if (settingsRepository.settings.first().keepTasksRunningInBackground) {
-                runCatching {
+                runCatchingCancellable {
                     AetherForegroundService.ensureRunning(application)
                 }.onFailure { throwable ->
                     diagnosticLogger.exception(
@@ -350,6 +352,7 @@ class AetherAppRuntime(
             }
             sessionExecutionManager.startScheduledTask(task)
         } catch (throwable: Throwable) {
+            if (throwable is CancellationException) throw throwable
             diagnosticLogger.exception(
                 category = "scheduled_task",
                 event = "trigger_start_failed",

@@ -45,6 +45,11 @@ actual fun PlatformWebView(
                 view.loadDataWithBaseURL("https://aether.local/", html, "text/html", "UTF-8", null)
             }
         },
+        onRelease = { view ->
+            view.stopLoading()
+            view.removeJavascriptInterface("Aether")
+            view.destroy()
+        },
     )
 }
 

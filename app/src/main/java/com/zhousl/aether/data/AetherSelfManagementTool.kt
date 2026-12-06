@@ -667,7 +667,7 @@ class AetherSelfManagementTool(
 
     private suspend fun executeExtensionManage(argumentsJson: String): String {
         val arguments = parseArguments(argumentsJson) ?: return invalidJson()
-        return runCatching {
+        return runCatchingCancellable {
             when (val action = arguments.optString("action").trim().lowercase(Locale.US)) {
                 "list" -> {
                     val payload = piKernelBridge.listExtensions(sessionId)
@@ -738,14 +738,17 @@ class AetherSelfManagementTool(
 
                 "invoke_command" -> {
                     val command = arguments.optString("command").trim()
-                    if (command.isBlank()) return failure("command is required for invoke_command.")
-                    val payload = piKernelBridge.invokeExtensionCommand(
-                        sessionId = sessionId,
-                        command = command,
-                        args = arguments.optString("args"),
-                    )
-                    success(payload) {
-                        put("stdout", "Invoked Pi extension command '$command'.")
+                    if (command.isBlank()) {
+                        failure("command is required for invoke_command.")
+                    } else {
+                        val payload = piKernelBridge.invokeExtensionCommand(
+                            sessionId = sessionId,
+                            command = command,
+                            args = arguments.optString("args"),
+                        )
+                        success(payload) {
+                            put("stdout", "Invoked Pi extension command '$command'.")
+                        }
                     }
                 }
 

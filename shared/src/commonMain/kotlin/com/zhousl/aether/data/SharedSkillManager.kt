@@ -16,6 +16,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 data class SharedInstalledSkill(
     val id: String,
@@ -98,7 +101,7 @@ class SharedSkillManager(
     private val discoveryMutex = Mutex()
 
     suspend fun list(): List<SharedInstalledSkill> {
-        runCatching { syncDiscoveredSkills() }
+        runCatchingCancellable { syncDiscoveredSkills() }
         syncBuiltInSkills()
         return listManagedSkills()
     }
@@ -116,7 +119,7 @@ class SharedSkillManager(
             val desired = skill.markdown.encodeToByteArray()
             runtime.fileSystem.createDirectories(root)
             val current = if (runtime.fileSystem.exists(skillPath)) {
-                runCatching { runtime.fileSystem.read(skillPath) }.getOrNull()
+                runCatchingCancellable { runtime.fileSystem.read(skillPath) }.getOrNull()
             } else {
                 null
             }
@@ -146,7 +149,7 @@ class SharedSkillManager(
         if (result.isError) return emptyList()
         return buildList {
             for (path in result.stdout().lineSequence().map(String::trim).filter(String::isNotBlank)) {
-                val skill = runCatching {
+                val skill = runCatchingCancellable {
                     val markdown = runtime.fileSystem.read(path).decodeToString()
                     val metadata = validateSharedSkillDocument(markdown)
                     val root = path.substringBeforeLast('/')
@@ -217,8 +220,9 @@ class SharedSkillManager(
                             "then rm -rf ${quote(staging)}; else rm -rf ${quote(destination)} && mv ${quote(staging)} ${quote(destination)}; fi",
                     )
                     check(!replace.isError) { replace.errorText().ifBlank { "Unable to synchronize discovered Skill." } }
-                } catch (_: Throwable) {
-                    runCatching { runtime.fileSystem.remove(staging, recursive = true) }
+                } catch (failure: Throwable) {
+                    removeStagingBestEffort(staging)
+                    if (failure is CancellationException) throw failure
                 }
             }
 
@@ -315,7 +319,7 @@ class SharedSkillManager(
             )
             return list()
         } finally {
-            if (!movedIntoPlace) runCatching { runtime.fileSystem.remove(staging, recursive = true) }
+            if (!movedIntoPlace) removeStagingBestEffort(staging)
         }
     }
 
@@ -367,7 +371,7 @@ class SharedSkillManager(
             return list().firstOrNull { it.id == installed.id }
                 ?: error("Installed Skill was not found.")
         } finally {
-            runCatching { runtime.fileSystem.remove(staging, recursive = true) }
+            removeStagingBestEffort(staging)
         }
     }
 
@@ -431,7 +435,7 @@ class SharedSkillManager(
             setSource(installedId, sourceLabel)
             return list().first { it.id == installedId }.copy(source = sourceLabel)
         } finally {
-            runCatching { runtime.fileSystem.remove(staging, recursive = true) }
+            removeStagingBestEffort(staging)
         }
     }
 
@@ -519,7 +523,7 @@ class SharedSkillManager(
         val enabledSkills = list().filter(SharedInstalledSkill::isEnabled)
         val enabledById = enabledSkills.associateBy(SharedInstalledSkill::id)
         val explicit = selectedIds.distinct().mapNotNull { id ->
-            enabledById[id]?.let { skill -> runCatching { buildActiveSkillContext(skill) }.getOrNull() }
+            enabledById[id]?.let { skill -> runCatchingCancellable { buildActiveSkillContext(skill) }.getOrNull() }
         }
         return SharedTurnSkillSelection(
             selectedSkillIds = explicit.map(SharedActiveSkillContext::skillId),
@@ -531,7 +535,7 @@ class SharedSkillManager(
     suspend fun buildPrompt(selectedIds: Set<String>): String {
         val contexts = list()
             .filter { it.isEnabled && it.id in selectedIds }
-            .mapNotNull { skill -> runCatching { buildActiveSkillContext(skill) }.getOrNull() }
+            .mapNotNull { skill -> runCatchingCancellable { buildActiveSkillContext(skill) }.getOrNull() }
         return renderSharedActiveSkillPrompt(contexts)
     }
 
@@ -606,7 +610,7 @@ class SharedSkillManager(
 
     private suspend fun readEnabledState(): Map<String, Boolean> {
         if (!runtime.fileSystem.exists(statePath)) return emptyMap()
-        return runCatching {
+        return runCatchingCancellable {
             Json.parseToJsonElement(runtime.fileSystem.read(statePath).decodeToString()).jsonObject
                 .mapNotNull { (id, value) ->
                     value.jsonPrimitive.contentOrNull?.toBooleanStrictOrNull()?.let { id to it }
@@ -629,7 +633,7 @@ class SharedSkillManager(
 
     private suspend fun readStringState(path: String): Map<String, String> {
         if (!runtime.fileSystem.exists(path)) return emptyMap()
-        return runCatching {
+        return runCatchingCancellable {
             Json.parseToJsonElement(runtime.fileSystem.read(path).decodeToString()).jsonObject
                 .mapNotNull { (id, value) -> value.jsonPrimitive.contentOrNull?.let { id to it } }
                 .toMap()
@@ -642,6 +646,12 @@ class SharedSkillManager(
             path,
             JsonObject(state.mapValues { JsonPrimitive(it.value) }).toString().encodeToByteArray(),
         )
+    }
+
+    private suspend fun removeStagingBestEffort(path: String) {
+        withContext(NonCancellable) {
+            runCatching { runtime.fileSystem.remove(path, recursive = true) }
+        }
     }
 }
 

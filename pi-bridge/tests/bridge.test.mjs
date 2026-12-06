@@ -129,6 +129,21 @@ class BridgeClient {
     this.child.stdin.end();
     if (!this.child.killed) this.child.kill();
   }
+
+  async closeInputAndWait(timeoutMs = 3_000) {
+    activeClients.delete(this);
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.child.kill();
+        reject(new Error(`Bridge did not exit after stdin EOF: ${this.stderr}`));
+      }, timeoutMs);
+      this.child.once("exit", (code, signal) => {
+        clearTimeout(timeout);
+        resolve({ code, signal });
+      });
+      this.child.stdin.end();
+    });
+  }
 }
 
 afterEach(async () => {
@@ -969,6 +984,63 @@ export default defineAetherExtension((aether) => {
   } finally {
     await client.close();
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("exits promptly on stdin EOF while an Aether host call is pending", async () => {
+  for (const bridgePath of ["dist/bridge.mjs", "dist/extension-bridge.mjs"]) {
+    const home = await mkdtemp(join(tmpdir(), "aether-host-eof-"));
+    const extensionDirectory = join(home, ".aether", "extensions", "pending-host");
+    await mkdir(extensionDirectory, { recursive: true });
+    await writeFile(
+      join(extensionDirectory, "package.json"),
+      JSON.stringify({
+        name: "aether-pending-host",
+        version: "1.0.0",
+        aether: { extensions: ["./index.ts"] },
+      }),
+      "utf8",
+    );
+    await writeFile(
+      join(extensionDirectory, "index.ts"),
+      `
+import { defineAetherExtension } from "@aether/extension-api";
+export default defineAetherExtension((aether) => {
+  aether.registerAction("notify", () => aether.host.invoke("app.notify", { message: "pending" }));
+});
+`,
+      "utf8",
+    );
+
+    const client = new BridgeClient({ HOME: home, USERPROFILE: home }, bridgePath);
+    try {
+      const waitForEvent = async (stage, predicate) => {
+        try {
+          return await client.waitForEvent(predicate);
+        } catch (error) {
+          const events = client.events.map((frame) => `${frame.id}:${frame.event}`).join(", ");
+          throw new Error(`${bridgePath}: ${stage}; events=${events}`, { cause: error });
+        }
+      };
+      const loaded = await client.request("eof-load", "reload_aether_extensions");
+      client.send("eof-subscriber", "subscribe_aether_extensions");
+      await waitForEvent("subscription",
+        (frame) => frame.id === "eof-subscriber" && frame.event === "aether_invalidated" && frame.payload.subscribed,
+      );
+      client.send("eof-action", "invoke_aether_extension_action", {
+        extension_id: loaded.snapshot.extensions[0].id,
+        action: "notify",
+        args: {},
+      });
+      await waitForEvent("host call",
+        (frame) => frame.event === "aether_host_call",
+      );
+
+      await client.closeInputAndWait();
+    } finally {
+      await client.close();
+      await rm(home, { recursive: true, force: true });
+    }
   }
 });
 

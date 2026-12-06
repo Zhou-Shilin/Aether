@@ -70,6 +70,10 @@ actual fun PlatformWebView(
                     }
                 }
             },
+            onRelease = { webView ->
+                webView.configuration.userContentController.removeScriptMessageHandlerForName("Aether")
+                webView.stopLoading()
+            },
         )
     }
 }

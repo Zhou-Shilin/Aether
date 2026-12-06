@@ -4,6 +4,8 @@ import com.zhousl.aether.data.PiExtensionLoadOptions
 import com.zhousl.aether.data.AetherDiagnosticLogger
 import com.zhousl.aether.data.DiagnosticRedactor
 import com.zhousl.aether.data.classifyPiBridgeStderrLevel
+import com.zhousl.aether.data.runCatchingCancellable
+import com.zhousl.aether.data.runCatchingCancellable
 import com.zhousl.aether.runtime.AlpineRuntime
 import com.zhousl.aether.runtime.PiNodeRuntimeSetup
 import kotlin.coroutines.cancellation.CancellationException
@@ -994,7 +996,7 @@ class PiKernelBridge(
             logBridgeEventFrame(frame, processGeneration)
             if (frame.event == "assistant_retry") {
                 eventScope.launch {
-                    runCatching { alpineRuntime.refreshGuestResolvConf() }
+                    runCatchingCancellable { alpineRuntime.refreshGuestResolvConf() }
                 }
             }
         }

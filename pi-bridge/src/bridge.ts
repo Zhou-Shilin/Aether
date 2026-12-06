@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readFileSync } from "node:fs";
 import { flushCompileCache } from "node:module";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -10,8 +9,6 @@ import {
   clampThinkingLevel,
   createModels,
   createProvider,
-  hasApi,
-  defaultProviderAuthContext,
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
@@ -24,13 +21,10 @@ import {
   type AssistantMessageEventStream,
   type Context,
   type Credential,
-  type CredentialInfo,
-  type CredentialStore,
   type ImageContent,
   type Message,
   type Model,
   type Provider,
-  type OAuthAuth,
   type MutableModels,
   type ProviderStreams,
   type SimpleStreamOptions,
@@ -40,7 +34,6 @@ import {
   Type,
 } from "@earendil-works/pi-ai";
 import {
-  builtinProviders,
   getBuiltinModels,
   getBuiltinProviders,
 } from "@earendil-works/pi-ai/providers/all";
@@ -99,6 +92,15 @@ import {
   sanitizeUrl,
 } from "./debug.js";
 import { reserveProtocolStdout, writeProtocolFrame } from "./protocol-output.js";
+import { shutdownExtensionDependencyInstalls } from "./extension-dependencies.js";
+import { errorMessageWithCause, fetchAttemptContext, type FetchAttemptTracker } from "./network.js";
+import { BridgeCredentialStore, clearSharedCredential, replaceSharedCredential } from "./credentials.js";
+import {
+  asBoolean, asNumber, asObject, asString, authContextFor, builtinProviderById,
+  credentialForConfig, isCustomResponsesEndpoint, normalizeHeaders, normalizeModelConfig,
+  providerServingModel, applyModelsDevMetadata, withExplicitThinkingLevelMap,
+  type JsonObject, type ModelConfig,
+} from "./model-config.js";
 
 reserveProtocolStdout();
 registerBunOAuthFlows();
@@ -107,75 +109,14 @@ const BRIDGE_VERSION = "2.0.0-alpha.0";
 const PI_AI_VERSION = "1.3.0";
 const PI_AGENT_CORE_VERSION = "1.3.0";
 const PI_CODING_AGENT_VERSION = "1.3.0";
-const AETHER_LOOPBACK_OAUTH_CALLBACK_HOST = "127.0.0.1";
-const OAUTH_FETCH_MAX_ATTEMPTS = 3;
 const DEFAULT_AGENT_RETRY_MAX_RETRIES = 5;
 const RUNTIME_OPERATION_CHUNK_BYTES = 64 * 1024;
 const DEVELOPER_ROLE_ERROR_BODY_MAX_CHARS = 16 * 1024;
-
-type JsonObject = Record<string, unknown>;
 
 interface BridgeRequest {
   id?: string;
   type?: string;
   payload?: JsonObject;
-}
-
-interface ModelConfig {
-  provider_type: string;
-  provider_config_id: string;
-  pi_provider_id: string;
-  pi_api: string;
-  model_id: string;
-  base_url: string;
-  api_key?: string;
-  custom_headers?: Record<string, string>;
-  service_tier?: string;
-  compatibility_mode?: boolean;
-  supports_developer_role?: boolean;
-  reasoning?: boolean;
-  thinking_level_map?: Record<string, string | null>;
-  /**
-   * Model capabilities resolved by the host from models.dev. When present they
-   * replace the values Pi's bundled catalog would otherwise supply.
-   */
-  models_dev?: ModelsDevMetadata;
-  context_window?: number;
-  max_tokens?: number;
-  timeout_ms?: number;
-  max_retries?: number;
-  max_retry_delay_ms?: number;
-  auth_method?: "api_key" | "oauth" | "ambient";
-  oauth_credential?: JsonObject;
-  provider_env?: Record<string, string>;
-  faux_response?: string;
-  faux_tool_calls?: Array<{ name: string; arguments: JsonObject; id?: string }>;
-  faux_tokens_per_second?: number;
-}
-
-type PiThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-
-const PI_THINKING_LEVELS: readonly PiThinkingLevel[] = [
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-];
-
-// Gemini's discrete thinkingLevel control only has these wire values; Pi's
-// Google transport rejects any other mapping at request time.
-const GOOGLE_THINKING_WIRE_LEVELS = new Set<string>(["minimal", "low", "medium", "high"]);
-
-interface ModelsDevMetadata {
-  reasoning?: boolean;
-  /** Pi thinking levels the provider accepts for this model, from models.dev reasoning options. */
-  thinking_levels?: PiThinkingLevel[];
-  context_window?: number;
-  max_tokens?: number;
-  input?: Array<"text" | "image">;
 }
 
 interface HostToolDefinition {
@@ -281,31 +222,6 @@ interface NativeExtensionLoadOptions {
   disabledPackageSources: string[];
 }
 
-interface SharedCredentialState {
-  credential?: Credential;
-  queue: Promise<void>;
-}
-
-const sharedCredentialStates = new Map<string, SharedCredentialState>();
-let oauthTransportQueue: Promise<void> = Promise.resolve();
-
-const builtinProviderById = new Map(
-  builtinProviders().map((provider) => {
-    const oauth = aetherOAuthAuth(provider.id, provider.auth.oauth);
-    return [
-      provider.id,
-      oauth
-        ? {
-            ...provider,
-            auth: {
-              ...provider.auth,
-              oauth,
-            },
-          }
-        : provider,
-    ];
-  }),
-);
 let defaultModelConfig: ModelConfig | undefined;
 let hostToolCounter = 0;
 let runtimeOperationCounter = 0;
@@ -321,147 +237,6 @@ function flushStartupCompileCache(): void {
   } catch {
     // Compile caching is an optimization and must not affect bridge requests.
   }
-}
-
-function aetherOAuthAuth(providerId: string, oauth: OAuthAuth | undefined): OAuthAuth | undefined {
-  if (!oauth) return undefined;
-  if (providerId !== "openai-codex") return oauth;
-  return {
-    ...oauth,
-    login: async (interaction) =>
-      withAetherOAuthTransport(providerId, interaction, () =>
-        oauth.login({
-          ...interaction,
-          prompt: (prompt) =>
-            interaction.prompt(
-              prompt.type === "manual_code"
-                ? { ...prompt, placeholder: "http://localhost:..." }
-                : prompt,
-            ),
-          notify: (event) => {
-            if (event.type === "auth_url") {
-              interaction.notify({
-                ...event,
-                instructions: "Complete login in the authentication window.",
-              });
-              return;
-            }
-            interaction.notify(event);
-          },
-        }),
-      ),
-  };
-}
-
-class BridgeCredentialStore implements CredentialStore {
-  private readonly state: SharedCredentialState;
-
-  constructor(
-    readonly providerId: string,
-    providerConfigId: string,
-    initialCredential?: Credential,
-  ) {
-    const existing = sharedCredentialStates.get(providerConfigId);
-    if (existing) {
-      this.state = existing;
-    } else {
-      this.state = { credential: initialCredential, queue: Promise.resolve() };
-      sharedCredentialStates.set(providerConfigId, this.state);
-    }
-  }
-
-  async read(providerId: string): Promise<Credential | undefined> {
-    if (providerId !== this.providerId) return undefined;
-    const startedAt = Date.now();
-    bridgeDebug("credential_read_start", { provider_id: providerId });
-    await this.state.queue;
-    bridgeDebug("credential_read_done", {
-      provider_id: providerId,
-      has_credential: this.state.credential !== undefined,
-      elapsed_ms: elapsedMillis(startedAt),
-    });
-    return this.state.credential;
-  }
-
-  async list(): Promise<readonly CredentialInfo[]> {
-    await this.state.queue;
-    const credential = this.state.credential;
-    return credential ? [{ providerId: this.providerId, type: credential.type }] : [];
-  }
-
-  async modify(
-    providerId: string,
-    fn: (current: Credential | undefined) => Promise<Credential | undefined>,
-  ): Promise<Credential | undefined> {
-    if (providerId !== this.providerId) return undefined;
-    const startedAt = Date.now();
-    bridgeDebug("credential_modify_start", { provider_id: providerId });
-    let result: Credential | undefined;
-    const operation = this.state.queue.then(async () => {
-      const next = await fn(this.state.credential);
-      if (next !== undefined) this.state.credential = next;
-      result = this.state.credential;
-    });
-    this.state.queue = operation.catch(() => undefined);
-    try {
-      await operation;
-      bridgeDebug("credential_modify_done", {
-        provider_id: providerId,
-        elapsed_ms: elapsedMillis(startedAt),
-      });
-    } catch (error) {
-      bridgeDebug("credential_modify_failed", {
-        provider_id: providerId,
-        error: errorMessageWithCause(error),
-        elapsed_ms: elapsedMillis(startedAt),
-      });
-      throw error;
-    }
-    return result;
-  }
-
-  async delete(providerId: string): Promise<void> {
-    if (providerId !== this.providerId) return;
-    bridgeDebug("credential_delete_start", { provider_id: providerId });
-    const operation = this.state.queue.then(() => {
-      this.state.credential = undefined;
-    });
-    this.state.queue = operation.catch(() => undefined);
-    await operation;
-    bridgeDebug("credential_delete_done", { provider_id: providerId });
-  }
-}
-
-async function replaceSharedCredential(
-  providerConfigId: string,
-  credential: Credential,
-): Promise<void> {
-  bridgeDebug("shared_credential_replace", { provider_config_id: providerConfigId });
-  const existing = sharedCredentialStates.get(providerConfigId);
-  if (!existing) {
-    sharedCredentialStates.set(providerConfigId, {
-      credential,
-      queue: Promise.resolve(),
-    });
-    return;
-  }
-  const operation = existing.queue.then(() => {
-    existing.credential = credential;
-  });
-  existing.queue = operation.catch(() => undefined);
-  await operation;
-}
-
-async function clearSharedCredential(providerConfigId: string): Promise<boolean> {
-  bridgeDebug("shared_credential_clear", { provider_config_id: providerConfigId });
-  const existing = sharedCredentialStates.get(providerConfigId);
-  if (!existing) return false;
-  const operation = existing.queue.then(() => {
-    existing.credential = undefined;
-  });
-  existing.queue = operation.catch(() => undefined);
-  await operation;
-  return true;
 }
 
 function writeFrame(frame: JsonObject): void {
@@ -523,6 +298,7 @@ function requestAetherHost(method: string, args: JsonObject): Promise<JsonObject
       });
       reject(new Error(`Aether host call timed out: ${method}`));
     }, 150_000);
+    timeout.unref();
     pendingAetherHostCalls.set(callId, { resolve, reject, timeout });
   });
 }
@@ -566,562 +342,6 @@ configureAetherExtensionTransport({
     emitAetherSubscriberEvent("aether_notification", { message, level });
   },
 });
-
-interface FetchAttemptTracker {
-  lastFetchError?: string;
-}
-
-const fetchAttemptContext = new AsyncLocalStorage<FetchAttemptTracker>();
-
-function readResolvNameserversSafe(): string[] {
-  try {
-    const content = readFileSync("/etc/resolv.conf", "utf8");
-    const servers: string[] = [];
-    for (const line of content.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith(";")) continue;
-      const match = /^nameserver\s+(\S+)/i.exec(trimmed);
-      if (match?.[1] && !servers.includes(match[1])) {
-        servers.push(match[1]);
-        if (servers.length >= 4) break;
-      }
-    }
-    return servers;
-  } catch {
-    return [];
-  }
-}
-
-function extractNetworkErrorFields(error: unknown): {
-  code?: string;
-  errno?: string;
-  syscall?: string;
-  host?: string;
-} {
-  const seen = new Set<object>();
-  const pending: unknown[] = [error];
-  let code: string | undefined;
-  let errno: string | undefined;
-  let syscall: string | undefined;
-  let host: string | undefined;
-  while (pending.length > 0 && seen.size < 32) {
-    const current = pending.shift();
-    if (!current || typeof current !== "object" || seen.has(current)) continue;
-    seen.add(current);
-    const record = current as {
-      code?: unknown;
-      errno?: unknown;
-      syscall?: unknown;
-      address?: unknown;
-      hostname?: unknown;
-      port?: unknown;
-      cause?: unknown;
-      reason?: unknown;
-      errors?: unknown;
-    };
-    if (!code && (typeof record.code === "string" || typeof record.code === "number")) {
-      const value = String(record.code).trim();
-      if (value) code = value;
-    }
-    if (!errno && (typeof record.errno === "string" || typeof record.errno === "number")) {
-      const value = String(record.errno).trim();
-      if (value) errno = value;
-    }
-    if (!syscall && typeof record.syscall === "string" && record.syscall.trim()) {
-      syscall = record.syscall.trim();
-    }
-    if (!host) {
-      const candidate = [record.hostname ?? record.address, record.port]
-        .filter((value) => typeof value === "string" || typeof value === "number")
-        .map(String)
-        .filter(Boolean)
-        .join(":");
-      if (candidate) host = candidate;
-    }
-    pending.push(record.cause, record.reason);
-    if (Array.isArray(record.errors)) pending.push(...record.errors);
-  }
-  return { code, errno, syscall, host };
-}
-
-function errorMessageWithCause(error: unknown): string {
-  const messages: string[] = [];
-  const seen = new Set<object>();
-  const pending: unknown[] = [error];
-  while (pending.length > 0 && seen.size < 32) {
-    const current = pending.shift();
-    if (!current || typeof current !== "object" || seen.has(current)) continue;
-    seen.add(current);
-    const record = current as {
-      name?: unknown;
-      message?: unknown;
-      code?: unknown;
-      errno?: unknown;
-      syscall?: unknown;
-      address?: unknown;
-      hostname?: unknown;
-      port?: unknown;
-      status?: unknown;
-      statusCode?: unknown;
-      cause?: unknown;
-      reason?: unknown;
-      errors?: unknown;
-    };
-    const message = typeof record.message === "string" ? record.message.trim() : "";
-    const code = typeof record.code === "string" || typeof record.code === "number"
-      ? String(record.code).trim()
-      : "";
-    const errno = typeof record.errno === "string" || typeof record.errno === "number"
-      ? String(record.errno).trim()
-      : "";
-    const syscall = typeof record.syscall === "string" ? record.syscall.trim() : "";
-    const status = typeof record.status === "number"
-      ? `HTTP ${record.status}`
-      : typeof record.statusCode === "number"
-        ? `HTTP ${record.statusCode}`
-        : "";
-    const host = [record.hostname ?? record.address, record.port]
-      .filter((value) => typeof value === "string" || typeof value === "number")
-      .map(String)
-      .filter(Boolean)
-      .join(":");
-    const context = [status, code, errno !== code ? errno : "", syscall, host]
-      .filter((value) => value && !message.includes(value))
-      .join(", ");
-    const fallbackLabel = typeof record.name === "string" && record.name.trim() && record.name !== "Error"
-      ? record.name.trim()
-      : "Network request failed";
-    const detail = context
-      ? `${message || fallbackLabel} (${context})`
-      : message;
-    if (detail && !messages.includes(detail)) messages.push(detail);
-    pending.push(record.cause, record.reason);
-    if (Array.isArray(record.errors)) pending.push(...record.errors);
-  }
-  if (messages.length > 0) return messages.join(": ");
-  return error instanceof Error ? error.name : String(error);
-}
-
-function fetchWithDetailedErrors(
-  fetchImplementation: typeof fetch,
-  onError?: (detail: string) => void,
-): typeof fetch {
-  return async (input, init) => {
-    const url = fetchUrl(input);
-    const safeUrl = sanitizeUrl(url);
-    const method = typeof init?.method === "string" ? init.method : "GET";
-    const startedAt = Date.now();
-    const tracker = fetchAttemptContext.getStore();
-    bridgeDebug("fetch_start", { method, url: safeUrl });
-    try {
-      const response = await fetchImplementation(input, init);
-      const elapsedMs = elapsedMillis(startedAt);
-      if (tracker && response.ok) {
-        tracker.lastFetchError = undefined;
-      }
-      bridgeDebug("fetch_end", {
-        method,
-        url: safeUrl,
-        status: response.status,
-        elapsed_ms: elapsedMs,
-      });
-      if (!response.ok) {
-        const requestId = response.headers.get("x-request-id") ?? response.headers.get("request-id") ?? "";
-        bridgeDiagnostic("fetch_http_error", {
-          method,
-          url: safeUrl,
-          status: response.status,
-          elapsed_ms: elapsedMs,
-          ...(requestId ? { x_request_id: requestId } : {}),
-        });
-      }
-      return response;
-    } catch (error) {
-      const detail = errorMessageWithCause(error);
-      const elapsedMs = elapsedMillis(startedAt);
-      const aborted = Boolean(init?.signal?.aborted);
-      const networkFields = extractNetworkErrorFields(error);
-      const eventDetails: Record<string, unknown> = {
-        method,
-        url: safeUrl,
-        error: detail,
-        aborted,
-        elapsed_ms: elapsedMs,
-        ...(networkFields.code ? { code: networkFields.code } : {}),
-        ...(networkFields.errno && networkFields.errno !== networkFields.code
-          ? { errno: networkFields.errno }
-          : {}),
-        ...(networkFields.syscall ? { syscall: networkFields.syscall } : {}),
-        ...(networkFields.host ? { host: networkFields.host } : {}),
-      };
-      if (!aborted) {
-        if (tracker) tracker.lastFetchError = detail;
-        const resolvNameservers = readResolvNameserversSafe();
-        if (resolvNameservers.length > 0) {
-          eventDetails.resolv_nameservers = resolvNameservers;
-        }
-        bridgeDiagnostic("fetch_error", eventDetails);
-      } else {
-        bridgeDebug("fetch_error", eventDetails);
-      }
-      onError?.(detail);
-      if (error instanceof Error && detail === error.message) throw error;
-      throw new Error(detail, { cause: error });
-    }
-  };
-}
-
-globalThis.fetch = fetchWithDetailedErrors(globalThis.fetch.bind(globalThis));
-
-function fetchUrl(input: string | URL | Request): string {
-  if (typeof input === "string") return input;
-  if (input instanceof URL) return input.toString();
-  return input.url;
-}
-
-async function withAetherOAuthTransport<T>(
-  providerId: string,
-  interaction: AuthInteraction,
-  login: () => Promise<T>,
-): Promise<T> {
-  if (providerId !== "openai-codex") return login();
-
-  const previousOperation = oauthTransportQueue;
-  let releaseTransport: () => void = () => undefined;
-  oauthTransportQueue = new Promise<void>((resolve) => {
-    releaseTransport = resolve;
-  });
-  await previousOperation;
-
-  const previousCallbackHost = process.env.PI_OAUTH_CALLBACK_HOST;
-  const originalFetch = globalThis.fetch;
-  process.env.PI_OAUTH_CALLBACK_HOST = AETHER_LOOPBACK_OAUTH_CALLBACK_HOST;
-  globalThis.fetch = async (input, init) => {
-    const url = fetchUrl(input);
-    if (!url.startsWith("https://auth.openai.com/")) {
-      return originalFetch(input, init);
-    }
-    let lastError: unknown;
-    for (let attempt = 1; attempt <= OAUTH_FETCH_MAX_ATTEMPTS; attempt += 1) {
-      try {
-        return await originalFetch(input, init);
-      } catch (error) {
-        if (init?.signal?.aborted) throw error;
-        lastError = error;
-        if (attempt >= OAUTH_FETCH_MAX_ATTEMPTS) break;
-        interaction.notify({
-          type: "progress",
-          message: `OpenAI login network retry ${attempt + 1}/${OAUTH_FETCH_MAX_ATTEMPTS}.`,
-        });
-        await new Promise((resolve) => setTimeout(resolve, attempt * 750));
-      }
-    }
-    throw new Error(
-      `OpenAI Codex OAuth network request failed after ${OAUTH_FETCH_MAX_ATTEMPTS} attempts`,
-      { cause: lastError },
-    );
-  };
-
-  try {
-    return await login();
-  } finally {
-    globalThis.fetch = originalFetch;
-    if (previousCallbackHost === undefined) {
-      delete process.env.PI_OAUTH_CALLBACK_HOST;
-    } else {
-      process.env.PI_OAUTH_CALLBACK_HOST = previousCallbackHost;
-    }
-    releaseTransport();
-  }
-}
-
-function asObject(value: unknown): JsonObject {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : {};
-}
-
-function asString(value: unknown, fallback = ""): string {
-  return typeof value === "string" ? value : fallback;
-}
-
-function asNumber(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function asBoolean(value: unknown, fallback: boolean): boolean {
-  return typeof value === "boolean" ? value : fallback;
-}
-
-function normalizeBaseUrlForComparison(value: string | undefined): string {
-  const trimmed = (value ?? "").trim();
-  if (!trimmed) return "";
-  try {
-    const url = new URL(trimmed);
-    url.pathname = url.pathname.replace(/\/+$/, "");
-    return url.toString();
-  } catch {
-    return trimmed.replace(/\/+$/, "");
-  }
-}
-
-function isCustomResponsesEndpoint(
-  model: Model<string>,
-  configuredBaseUrl: string | undefined,
-  defaultBaseUrl: string | undefined,
-): model is Model<"openai-responses"> {
-  const configured = normalizeBaseUrlForComparison(configuredBaseUrl);
-  return (
-    hasApi(model, "openai-responses") &&
-    configured.length > 0 &&
-    configured !== normalizeBaseUrlForComparison(defaultBaseUrl)
-  );
-}
-
-function normalizeHeaders(value: unknown): Record<string, string> {
-  const inputHeaders = asObject(value);
-  const headers: Record<string, string> = {};
-  for (const [key, rawValue] of Object.entries(inputHeaders)) {
-    if (!key.trim()) continue;
-    if (typeof rawValue === "string") headers[key] = rawValue;
-  }
-  return headers;
-}
-
-function normalizeThinkingLevelMap(rawValue: unknown): Record<string, string | null> | undefined {
-  const raw = asObject(rawValue);
-  if (!raw || Object.keys(raw).length === 0) return undefined;
-  const result: Record<string, string | null> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (value === null) {
-      result[key] = null;
-    } else if (typeof value === "string") {
-      result[key] = value;
-    }
-  }
-  return Object.keys(result).length > 0 ? result : undefined;
-}
-
-function positiveInteger(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
-}
-
-function normalizeModelsDevMetadata(rawValue: unknown): ModelsDevMetadata | undefined {
-  const raw = asObject(rawValue);
-  if (Object.keys(raw).length === 0) return undefined;
-  const metadata: ModelsDevMetadata = {};
-  if (typeof raw.reasoning === "boolean") metadata.reasoning = raw.reasoning;
-  if (Array.isArray(raw.thinking_levels)) {
-    const levels = new Set(raw.thinking_levels.map((level) => asString(level).trim().toLowerCase()));
-    metadata.thinking_levels = PI_THINKING_LEVELS.filter((level) => levels.has(level));
-  }
-  const contextWindow = positiveInteger(raw.context_window);
-  if (contextWindow) metadata.context_window = contextWindow;
-  const maxTokens = positiveInteger(raw.max_tokens);
-  if (maxTokens) metadata.max_tokens = maxTokens;
-  if (Array.isArray(raw.input)) {
-    const input = new Set(raw.input.map((entry) => asString(entry).trim().toLowerCase()));
-    metadata.input = input.has("image") ? ["text", "image"] : ["text"];
-  }
-  return Object.keys(metadata).length > 0 ? metadata : undefined;
-}
-
-/**
- * Rebuild Pi's per-level support map from the levels models.dev reports.
- *
- * Pi treats a level as supported unless it maps to null, except xhigh/max,
- * which need an explicit wire value. Existing wire values are kept because
- * they encode transport-specific spellings; levels models.dev reports
- * without one are sent under their own name. The off entry is left alone:
- * the host decides it separately (models.dev "none" effort or toggle).
- */
-function modelsDevThinkingLevelMap(
-  model: Model<string>,
-  levels: readonly PiThinkingLevel[] | undefined,
-): Record<string, string | null> | undefined {
-  const supported = new Set(levels ?? []);
-  // Without an explicit effort list (budget-token or toggle-only models)
-  // models.dev cannot say which levels exist, so Pi's defaults stay.
-  if (!PI_THINKING_LEVELS.some((level) => level !== "off" && supported.has(level))) return undefined;
-  const base = (model.thinkingLevelMap ?? {}) as Record<string, string | null | undefined>;
-  const googleTransport = model.api.startsWith("google");
-  const result: Record<string, string | null> = {};
-  if (base.off !== undefined) result.off = base.off;
-  for (const level of PI_THINKING_LEVELS) {
-    if (level === "off") continue;
-    const existing = base[level];
-    if (!supported.has(level)) {
-      result[level] = null;
-    } else if (typeof existing === "string") {
-      result[level] = existing;
-    } else if (googleTransport && !GOOGLE_THINKING_WIRE_LEVELS.has(level)) {
-      result[level] = null;
-    } else if (existing === null || level === "xhigh" || level === "max") {
-      result[level] = level;
-    }
-  }
-  return result;
-}
-
-function applyModelsDevMetadata(model: Model<string>, metadata: ModelsDevMetadata | undefined): Model<string> {
-  if (!metadata) return model;
-  const next = { ...model } as Model<string> & Record<string, unknown>;
-  if (metadata.reasoning !== undefined) next.reasoning = metadata.reasoning;
-  if (metadata.context_window) next.contextWindow = metadata.context_window;
-  if (metadata.max_tokens) next.maxTokens = metadata.max_tokens;
-  if (metadata.input) next.input = metadata.input;
-  const thinkingLevelMap = modelsDevThinkingLevelMap(next, metadata.thinking_levels);
-  if (thinkingLevelMap) next.thinkingLevelMap = thinkingLevelMap;
-  return next;
-}
-
-function withExplicitThinkingLevelMap(
-  model: Model<string>,
-  thinkingLevelMap: Record<string, string | null> | undefined,
-): Model<string> {
-  if (!thinkingLevelMap) return model;
-  return {
-    ...model,
-    thinkingLevelMap: {
-      ...(model.thinkingLevelMap ?? {}),
-      ...thinkingLevelMap,
-    },
-  } as Model<string>;
-}
-
-/**
- * Serve the configured model from the provider's catalog so every Pi lookup
- * by id (session restore, extensions, compaction) sees the same
- * host-resolved metadata instead of the bundled catalog entry.
- */
-function providerServingModel(provider: Provider, model: Model<string>): Provider {
-  return {
-    ...provider,
-    getModels: () => {
-      const models = provider.getModels();
-      let replaced = false;
-      const merged = models.map((candidate) => {
-        if (candidate.id !== model.id) return candidate;
-        replaced = true;
-        return model;
-      });
-      return replaced ? merged : [...merged, model];
-    },
-  } as Provider;
-}
-
-function normalizeModelConfig(rawValue: unknown): ModelConfig {
-  const raw = asObject(rawValue);
-  const providerType = asString(raw.provider_type).trim();
-  const providerConfigId = asString(raw.provider_config_id).trim();
-  const piProviderId = asString(raw.pi_provider_id).trim();
-  const piApi = asString(raw.pi_api).trim();
-  const modelId = asString(raw.model_id).trim();
-  const baseUrl = asString(raw.base_url).trim();
-  if (!providerType) throw new Error("model_config.provider_type is required.");
-  if (!providerConfigId) throw new Error("model_config.provider_config_id is required.");
-  if (!piProviderId) throw new Error("model_config.pi_provider_id is required.");
-  if (!piApi) throw new Error("model_config.pi_api is required.");
-  if (!modelId) throw new Error("model_config.model_id is required.");
-  if (providerType !== "faux" && providerType !== "builtin" && !baseUrl) {
-    throw new Error("model_config.base_url is required.");
-  }
-  const authMethod = asString(raw.auth_method).trim();
-  bridgeDebug("model_config_normalized", {
-    provider_type: providerType,
-    pi_provider_id: piProviderId,
-    pi_api: piApi,
-    model_id: modelId,
-    base_url: baseUrl,
-    auth_method: authMethod || "api_key",
-    has_api_key: asString(raw.api_key) !== "",
-    custom_header_names: Object.keys(normalizeHeaders(raw.custom_headers)),
-    timeout_ms: asNumber(raw.timeout_ms, 360000),
-    max_retries: Math.max(0, asNumber(raw.max_retries, DEFAULT_AGENT_RETRY_MAX_RETRIES)),
-    max_retry_delay_ms: asNumber(raw.max_retry_delay_ms, 60000),
-    reasoning: asBoolean(raw.reasoning, false),
-  });
-  return {
-    provider_type: providerType,
-    provider_config_id: providerConfigId,
-    pi_provider_id: piProviderId,
-    pi_api: piApi,
-    model_id: modelId,
-    base_url: baseUrl,
-    api_key: asString(raw.api_key),
-    custom_headers: normalizeHeaders(raw.custom_headers),
-    service_tier: asString(raw.service_tier).trim() || undefined,
-    compatibility_mode: asBoolean(raw.compatibility_mode, false),
-    supports_developer_role: raw.supports_developer_role === false ? false : undefined,
-    reasoning: asBoolean(raw.reasoning, false),
-    thinking_level_map: normalizeThinkingLevelMap(raw.thinking_level_map),
-    models_dev: normalizeModelsDevMetadata(raw.models_dev),
-    context_window: asNumber(raw.context_window, 128000),
-    max_tokens: asNumber(raw.max_tokens, 16384),
-    timeout_ms: asNumber(raw.timeout_ms, 360000),
-    max_retries: Math.max(0, asNumber(raw.max_retries, DEFAULT_AGENT_RETRY_MAX_RETRIES)),
-    max_retry_delay_ms: asNumber(raw.max_retry_delay_ms, 60000),
-    auth_method:
-      authMethod === "oauth" || authMethod === "ambient" ? authMethod : "api_key",
-    oauth_credential: asObject(raw.oauth_credential),
-    provider_env: normalizeHeaders(raw.provider_env),
-    faux_response: asString(raw.faux_response),
-    faux_tool_calls: normalizeFauxToolCalls(raw.faux_tool_calls),
-    faux_tokens_per_second: asNumber(raw.faux_tokens_per_second, 0),
-  };
-}
-
-function isOAuthCredential(value: JsonObject): value is JsonObject & {
-  access: string;
-  refresh: string;
-  expires: number;
-} {
-  return (
-    typeof value.access === "string" &&
-    typeof value.refresh === "string" &&
-    typeof value.expires === "number"
-  );
-}
-
-function credentialForConfig(config: ModelConfig): Credential | undefined {
-  if (config.auth_method === "oauth" && isOAuthCredential(config.oauth_credential ?? {})) {
-    return {
-      type: "oauth",
-      ...config.oauth_credential,
-    } as Credential;
-  }
-  if (config.auth_method === "api_key" && (config.api_key || Object.keys(config.provider_env ?? {}).length > 0)) {
-    return {
-      type: "api_key",
-      key: config.api_key || undefined,
-      env: config.provider_env,
-    };
-  }
-  return undefined;
-}
-
-function authContextFor(config: ModelConfig): AuthContext {
-  const fallback = defaultProviderAuthContext();
-  const configuredEnv = config.provider_env ?? {};
-  return {
-    env: async (name) => configuredEnv[name] ?? fallback.env(name),
-    fileExists: (path) => fallback.fileExists(path),
-  };
-}
-
-function normalizeFauxToolCalls(rawValue: unknown): Array<{ name: string; arguments: JsonObject; id?: string }> {
-  if (!Array.isArray(rawValue)) return [];
-  return rawValue.flatMap((rawCall) => {
-    const raw = asObject(rawCall);
-    const name = asString(raw.name, asString(raw.tool_name)).trim();
-    if (!name) return [];
-    return [
-      {
-        name,
-        arguments: asObject(raw.arguments),
-        id: asString(raw.id).trim() || undefined,
-      },
-    ];
-  });
-}
 
 function apiStreamsFor(piApi: string): ProviderStreams {
   switch (piApi) {
@@ -4140,6 +3360,35 @@ async function main(): Promise<void> {
       },
     );
   }
+  await shutdownBridge();
+}
+
+async function shutdownBridge(): Promise<void> {
+  const aborters = [...activeAborters.values()];
+  activeAborters.clear();
+  await Promise.allSettled(aborters.map((aborter) => Promise.resolve().then(aborter)));
+  await shutdownExtensionDependencyInstalls();
+
+  for (const [callId, pending] of pendingAetherHostCalls) {
+    clearTimeout(pending.timeout);
+    pending.reject(new Error("pi-bridge input closed."));
+    pendingAetherHostCalls.delete(callId);
+  }
+  for (const [requestId, pending] of pendingHostToolRequests) {
+    pending.reject(new Error("pi-bridge input closed."));
+    pendingHostToolRequests.delete(requestId);
+  }
+  for (const [operationId, pending] of pendingRuntimeOperations) {
+    pending.reject(new Error("pi-bridge input closed."));
+    pendingRuntimeOperations.delete(operationId);
+  }
+  for (const [promptId, pending] of pendingAuthPrompts) {
+    pending.reject(new Error("pi-bridge input closed."));
+    pendingAuthPrompts.delete(promptId);
+  }
+  await Promise.allSettled([...agentSessions.keys()].map(closeNativeAgentSession));
+  aetherSubscriberRequestIds.clear();
+  activeAetherOperationRequestIds.clear();
 }
 
 main().catch((error) => {

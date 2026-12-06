@@ -26,9 +26,9 @@ class SkillRuntimeMirror(
         if (directories.size != enabled.size) return@withLock emptyList()
 
         val alpine = runtimeRouter.runtimeById(LocalRuntimeId.Alpine)
-        val alpineReady = runCatching { alpine.inspectSetup().isReady }.getOrDefault(false)
+        val alpineReady = runCatchingCancellable { alpine.inspectSetup().isReady }.getOrDefault(false)
         if (!alpineReady) return@withLock emptyList()
-        val mirrored = runCatching {
+        val mirrored = runCatchingCancellable {
             alpine.replaceHostDirectories(
                 guestRootPath = RuntimeSkillsRoot,
                 signature = signature,

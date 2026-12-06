@@ -242,7 +242,7 @@ class PiAgentRunner(
                         val kind = eventPayload.optString("kind").trim()
                         val operationPayload = eventPayload.optJSONObject("payload") ?: JSONObject()
                         val job = launch(start = CoroutineStart.LAZY) {
-                            val result = runCatching {
+                            val result = runCatchingPreservingCancellation {
                                 check(operationRuntime == LocalRuntimeId.Termux.storageValue) {
                                     "Unsupported host runtime operation: $operationRuntime"
                                 }
@@ -395,13 +395,10 @@ class PiAgentRunner(
                     val deferredInjectedMessages = ConcurrentLinkedQueue<LlmMessage>()
                     suspend fun forwardInjectedMessages() {
                         pollInjectedUserMessages().forEach { message ->
-                            val accepted = runCatching {
+                            val accepted = runCatchingPreservingCancellation {
                                 bridge.steer(resolvedSessionId, message.toPiJson())
                                     .optBoolean("accepted")
-                            }.getOrElse { throwable ->
-                                if (throwable is CancellationException) throw throwable
-                                false
-                            }
+                            }.getOrDefault(false)
                             if (!accepted) {
                                 deferredInjectedMessages += message
                             }
@@ -540,7 +537,7 @@ class PiAgentRunner(
             return
         }
 
-        val result = runCatching {
+        val result = runCatchingPreservingCancellation {
             executor.execute(
                 settings = settings,
                 workspaceDirectory = workspaceDirectory,
@@ -618,7 +615,7 @@ class PiAgentRunner(
         val callId = payload.optString("call_id").trim()
         val args = payload.optJSONObject("args") ?: JSONObject()
         val arguments = args.optJSONObject("arguments") ?: JSONObject()
-        val result = runCatching {
+        val result = runCatchingPreservingCancellation {
             alpineChromeController?.execute(arguments.toString())
                 ?: error("Chrome is unavailable on this platform.")
         }

@@ -255,7 +255,7 @@ class AetherAppExtensionManager(
     }
 
     suspend fun reload(context: JSONObject = currentContext()): Result<AetherAppExtensionSnapshot> =
-        runCatching {
+        runCatchingCancellable {
             refreshMutex.withLock {
                 _state.value = _state.value.copy(isLoading = true, error = "")
                 val response = bridge.reloadAetherExtensions(
@@ -271,7 +271,7 @@ class AetherAppExtensionManager(
         }.onFailure(::recordFailure)
 
     suspend fun refresh(context: JSONObject = currentContext()): Result<AetherAppExtensionSnapshot> =
-        runCatching {
+        runCatchingCancellable {
             refreshMutex.withLock {
                 val response = bridge.getAetherExtensions(
                     context = context,
@@ -302,7 +302,7 @@ class AetherAppExtensionManager(
         context: JSONObject = currentContext(),
     ) {
         scope.launch {
-            runCatching {
+            runCatchingCancellable {
                 val response = bridge.invokeAetherExtensionAction(
                     extensionId = extensionId,
                     action = action,
@@ -332,7 +332,7 @@ class AetherAppExtensionManager(
                 )
             )
         }
-        return runCatching {
+        return runCatchingCancellable {
             val response = bridge.dispatchAetherExtensionEvent(
                 event = event,
                 data = data,
@@ -443,12 +443,12 @@ class AetherAppExtensionManager(
                 // Dispatch host calls concurrently so long-running services (e.g. model_access.complete
                 // or document pickers) do not head-of-line block subscribeAetherExtensions events.
                 scope.launch {
-                    val result = runCatching {
+                    val result = runCatchingCancellable {
                         val handler = hostHandler
                             ?: error("The Aether UI host is not attached.")
                         handler(method, args)
                     }
-                    runCatching {
+                    runCatchingCancellable {
                         bridge.sendAetherHostResult(
                             callId = callId,
                             result = result.getOrDefault(JSONObject()),

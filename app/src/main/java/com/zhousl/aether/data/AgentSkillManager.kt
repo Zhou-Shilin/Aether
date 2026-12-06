@@ -62,7 +62,7 @@ class AgentSkillManager(
         treeUri: Uri,
         label: String = treeUri.toString(),
     ): Result<InstalledSkill> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val workingDirectory = createTempDirectory()
             try {
                 val root = copyDocumentTree(treeUri, workingDirectory)
@@ -85,7 +85,7 @@ class AgentSkillManager(
         zipUri: Uri,
         label: String = zipUri.toString(),
     ): Result<InstalledSkill> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val workingDirectory = createTempDirectory()
             try {
                 context.contentResolver.openInputStream(zipUri)?.use { input ->
@@ -109,7 +109,7 @@ class AgentSkillManager(
     suspend fun installSkillFromRemote(
         rawUrl: String,
     ): Result<InstalledSkill> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val plan = resolveRemoteDownloadPlan(rawUrl)
             val workingDirectory = createTempDirectory()
             try {
@@ -135,7 +135,7 @@ class AgentSkillManager(
     }
 
     suspend fun syncBuiltInSkills(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val installedSkills = extensionsRepository.extensionState.firstValue().installedSkills
             BuiltInAgentSkills.forEach { builtIn ->
                 val workingDirectory = createTempDirectory()
@@ -171,11 +171,11 @@ class AgentSkillManager(
     }
 
     suspend fun uninstallSkill(skillId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val skill = extensionsRepository.extensionState.firstValue()
                 .installedSkills
                 .firstOrNull { it.id == skillId }
-                ?: return@runCatching
+                ?: return@runCatchingCancellable
             require(skill.source.kind != SkillInstallKind.BuiltIn) {
                 "Built-in Skills cannot be removed. Disable the Skill instead."
             }
@@ -198,7 +198,7 @@ class AgentSkillManager(
     suspend fun syncPiDiscoveredSkills(
         discoveredSkills: List<PiDiscoveredSkillSource>,
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val ignored = ignoredDiscoveredSkillSources()
                 .getStringSet(IgnoredDiscoveredSkillSourcesKey, emptySet())
                 .orEmpty()
@@ -208,7 +208,7 @@ class AgentSkillManager(
             val desiredPaths = desired.map(PiDiscoveredSkillSource::guestFilePath).toSet()
             val initialSkills = extensionsRepository.extensionState.firstValue().installedSkills
             desired.forEach { discovered ->
-                runCatching {
+                runCatchingCancellable {
                     val id = piDiscoveredSkillId(discovered.guestFilePath)
                     val existing = initialSkills.firstOrNull { it.id == id }
                     val sourceRoot = if (
@@ -227,7 +227,7 @@ class AgentSkillManager(
                         if (
                             existing?.checksumSha256 == checksum &&
                             validatedInstalledSkillRoot(existing) != null
-                        ) return@runCatching
+                        ) return@runCatchingCancellable
                         installParsedSkill(
                             sourceRoot = sourceRoot,
                             source = SkillInstallSource(
@@ -261,19 +261,19 @@ class AgentSkillManager(
     suspend fun syncPiPackageSkills(
         packageSkills: List<PiPackageSkillSource>,
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val desiredKeys = packageSkills
                 .map { packageSkillKey(it.packageSource, it.guestPath) }
                 .toSet()
             val initialSkills = extensionsRepository.extensionState.firstValue().installedSkills
             packageSkills.distinctBy { packageSkillKey(it.packageSource, it.guestPath) }
                 .forEach { packageSkill ->
-                    runCatching {
+                    runCatchingCancellable {
                         val sourceRoot = when {
                             packageSkill.hostPath.isFile -> packageSkill.hostPath.parentFile
                             packageSkill.hostPath.isDirectory -> locateSkillRoot(packageSkill.hostPath)
                             else -> null
-                        } ?: return@runCatching
+                        } ?: return@runCatchingCancellable
                         val key = packageSkillKey(packageSkill.packageSource, packageSkill.guestPath)
                         val skillId = "pi-package-${sha256OfText(key).take(20)}"
                         val existing = initialSkills.firstOrNull { it.id == skillId }
@@ -282,7 +282,7 @@ class AgentSkillManager(
                             existing?.checksumSha256 == checksum &&
                             validatedInstalledSkillRoot(existing) != null
                         ) {
-                            return@runCatching
+                            return@runCatchingCancellable
                         }
                         installParsedSkill(
                             sourceRoot = sourceRoot,
@@ -320,7 +320,7 @@ class AgentSkillManager(
     suspend fun buildActiveSkillContext(
         skill: InstalledSkill,
     ): Result<ActiveSkillContext> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val root = validatedInstalledSkillRoot(skill)
                 ?: error("Installed skill path is invalid.")
             val skillFile = validatedSkillMarkdownFile(skill, root)
@@ -355,7 +355,7 @@ class AgentSkillManager(
         buildList {
             for (index in 0 until bundles.length()) {
                 val bundle = bundles.optJSONObject(index) ?: continue
-                val installedSkill = runCatching { importSkillBundle(bundle) }.getOrNull() ?: continue
+                val installedSkill = runCatchingCancellable { importSkillBundle(bundle) }.getOrNull() ?: continue
                 add(installedSkill)
             }
         }.sortedBy { it.name.lowercase(Locale.US) }

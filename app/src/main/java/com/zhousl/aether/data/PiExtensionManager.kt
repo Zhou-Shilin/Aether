@@ -15,6 +15,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -429,7 +430,7 @@ class PiExtensionManager(
     }
 
     suspend fun listInstalled(): Result<List<InstalledPiExtension>> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val disabledIds = stateRepository.disabledExtensionIds.first()
             val packageResponse = piKernelBridge.listExtensionPackages()
             val packages = packageResponse.optJSONArray("packages")
@@ -491,7 +492,7 @@ class PiExtensionManager(
     }
 
     suspend fun installPackage(source: String, onProgress: suspend (String) -> Unit = {}): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val response = piKernelBridge.installExtensionPackage(
                 source,
                 stateRepository.loadOptions(),
@@ -503,7 +504,7 @@ class PiExtensionManager(
     }
 
     suspend fun updatePackage(source: String, onProgress: suspend (String) -> Unit = {}): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val response = piKernelBridge.updateExtensionPackage(
                 source,
                 stateRepository.loadOptions(),
@@ -518,7 +519,7 @@ class PiExtensionManager(
         extension: InstalledPiExtension,
         onProgress: suspend (String) -> Unit = {},
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             onProgress("saving")
             stateRepository.setEnabled(extension.id, enabled = true)
             when (extension.kind) {
@@ -560,7 +561,7 @@ class PiExtensionManager(
         enabled: Boolean,
         onProgress: suspend (String) -> Unit = {},
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             onProgress("saving")
             stateRepository.setEnabled(extension.id, enabled)
             try {
@@ -578,7 +579,9 @@ class PiExtensionManager(
                 )
             } catch (throwable: Throwable) {
                 // Roll back persisted state if reload failed or was cancelled.
-                runCatching { stateRepository.setEnabled(extension.id, !enabled) }
+                withContext(NonCancellable) {
+                    runCatching { stateRepository.setEnabled(extension.id, !enabled) }
+                }
                 throw throwable
             }
             onProgress("refreshing")
@@ -732,7 +735,7 @@ class PiExtensionManager(
         uri: Uri,
         onProgress: suspend (String) -> Unit = {},
     ): Result<InstalledPiExtension> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             onProgress("preparing")
             val displayName = queryDisplayName(uri)
             val importRoot = alpineRuntime.ensureGuestDirectory(AetherExtensionGuestDirectory)
@@ -761,19 +764,21 @@ class PiExtensionManager(
                 onProgress("refreshing")
                 installed
             } catch (throwable: Throwable) {
-                val rollbackFailure = runCatching {
-                    transaction.rollback()
-                }.exceptionOrNull()
+                val rollbackFailure = withContext(NonCancellable) {
+                    runCatching { transaction.rollback() }.exceptionOrNull()
+                }
                 rollbackFailure?.let(throwable::addSuppressed)
                 if (rollbackFailure == null) {
-                    runCatching {
-                        requireExtensionReloadSucceeded(
-                            piKernelBridge.reloadAllExtensions(
-                                loadOptions = stateRepository.loadOptions(),
-                                timeoutMillis = ExtensionToggleReloadTimeoutMillis,
+                    withContext(NonCancellable) {
+                        runCatching {
+                            requireExtensionReloadSucceeded(
+                                piKernelBridge.reloadAllExtensions(
+                                    loadOptions = stateRepository.loadOptions(),
+                                    timeoutMillis = ExtensionToggleReloadTimeoutMillis,
+                                )
                             )
-                        )
-                    }.exceptionOrNull()?.let(throwable::addSuppressed)
+                        }.exceptionOrNull()
+                    }?.let(throwable::addSuppressed)
                 }
                 throw throwable
             }

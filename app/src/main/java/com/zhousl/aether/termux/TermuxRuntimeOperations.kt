@@ -1,6 +1,8 @@
 package com.zhousl.aether.termux
 
 import java.util.Base64
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private const val RuntimeFileChunkBytes = 64 * 1024
@@ -84,8 +86,10 @@ class TermuxRuntimeOperations(
                 TermuxContract.HomeDirectory,
             )
         } catch (failure: Throwable) {
-            runCatching {
-                runScript("rm -f -- ${shellQuote(temporaryPath)}", TermuxContract.HomeDirectory)
+            withContext(NonCancellable) {
+                runCatching {
+                    runScript("rm -f -- ${shellQuote(temporaryPath)}", TermuxContract.HomeDirectory)
+                }
             }
             throw failure
         }

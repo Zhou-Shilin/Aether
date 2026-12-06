@@ -1,9 +1,11 @@
 package com.zhousl.aether.data
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -339,6 +341,7 @@ internal fun serializeSharedThinkingCatalogCache(cache: SharedThinkingCatalogCac
 
 fun createAetherSettingsStore(path: String): AetherSettingsStore = AetherSettingsStore(
     PreferenceDataStoreFactory.createWithPath(
+        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
         produceFile = { path.toPath() },
     )
 )

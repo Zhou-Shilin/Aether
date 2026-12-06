@@ -78,7 +78,7 @@ class SharedExtensionStateStore(
 
     private suspend fun loadUnlocked(): SharedExtensionLoadOptions {
         if (!runtime.fileSystem.exists(statePath)) return defaultExtensionLoadOptions()
-        return runCatching {
+        return runCatchingCancellable {
             val state = Json.parseToJsonElement(runtime.fileSystem.read(statePath).decodeToString()) as JsonObject
             SharedExtensionLoadOptions(
                 disabledExtensionPaths = state.stringSet("disabled_extension_paths"),

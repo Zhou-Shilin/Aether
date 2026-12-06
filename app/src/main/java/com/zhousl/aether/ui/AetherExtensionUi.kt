@@ -978,6 +978,11 @@ private fun AetherExtensionWebView(
                 webView.loadAetherExtensionWebContent(url, html)
             }
         },
+        onRelease = { webView ->
+            webView.stopLoading()
+            webView.removeJavascriptInterface("Aether")
+            webView.destroy()
+        },
         modifier = modifier
             .fillMaxWidth()
             .height((clampSafeExtensionDp(node.optDouble("height", 240.0), minDp = 1.0) ?: 240.0).dp)

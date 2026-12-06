@@ -1,8 +1,10 @@
 package com.zhousl.aether.data
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.immediateTransaction
@@ -57,7 +59,10 @@ internal fun shouldStartNewMessageJsonBatch(currentBytes: Long, nextBytes: Long)
     currentBytes > 0L && nextBytes > MessageJsonBatchByteLimit - currentBytes
 
 
-internal val Context.chatDataStore by preferencesDataStore(name = "aether_chats")
+internal val Context.chatDataStore by preferencesDataStore(
+    name = "aether_chats",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 data class PersistedChatState(
     val sessions: List<ChatSession> = emptyList(),
@@ -229,11 +234,6 @@ class ChatRepository(
             migrationComplete = true,
             writeIntent = writeIntent,
         )
-        context.chatDataStore.edit { preferences ->
-            preferences.remove(SESSIONS_JSON)
-            preferences.remove(CURRENT_SESSION_ID)
-            preferences[ROOM_MIGRATION_COMPLETE] = true
-        }
     }
 
     suspend fun updateChatState(

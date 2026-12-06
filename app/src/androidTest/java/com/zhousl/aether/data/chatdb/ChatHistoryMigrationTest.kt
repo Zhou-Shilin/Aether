@@ -106,6 +106,10 @@ class ChatHistoryMigrationTest {
                 assertEquals(0, cursor.getInt(1))
                 assertEquals(0, cursor.getInt(2))
             }
+            database.query("SELECT COUNT(*) FROM chat_messages").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("Migration 6 to 7 must not cascade-delete message history", 3, cursor.getInt(0))
+            }
 
             database.query("PRAGMA table_info(chat_workspace_file_refs)").use { cursor ->
                 assertTrue(cursor.count > 0)
@@ -116,6 +120,42 @@ class ChatHistoryMigrationTest {
             ).use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals(0, cursor.getInt(0))
+            }
+        }
+    }
+
+    @Test
+    fun migration6To7PreservesAllForeignKeyDependants() {
+        helper.createDatabase(FOREIGN_KEY_DATABASE, 6).apply {
+            execSQL("INSERT INTO chat_sessions (id, title, preview, hasCustomTitle, selectedSkillIdsJson, activeSkillsJson, activeMcpServerIdsJson, agentModeEnabled, chromeEnabled, selectedModelKey, sortOrder) VALUES ('session-1', 'Title', 'Preview', 0, '[]', '[]', '[]', 0, 0, '', 0)")
+            execSQL("INSERT INTO chat_messages (sessionId, id, position, messageJson, author, text, messageSchemaVersion, hasUsageStatistics, isIncomplete) VALUES ('session-1', 'message-1', 0, '{}', 'Agent', 'Body', 1, 0, 0)")
+            execSQL("INSERT INTO chat_agent_sessions (chatSessionId, piSessionId, jsonlPath, runtime, migrationVersion, updatedAtMillis) VALUES ('session-1', 'pi-session-1', '/sessions/1.jsonl', 'ios', 1, 1)")
+            execSQL("INSERT INTO chat_agent_message_refs (chatSessionId, aetherMessageId, piEntryId, ordinal) VALUES ('session-1', 'message-1', 'entry-1', 0)")
+            execSQL("INSERT INTO chat_workspace_file_refs (sessionId, messageId, path) VALUES ('session-1', 'message-1', '/workspace/file.txt')")
+            execSQL("INSERT INTO chat_state_meta (id, currentSessionId, roomMigrationComplete, workspaceFileRefsComplete) VALUES ('singleton', 'session-1', 1, 1)")
+            close()
+        }
+
+        helper.runMigrationsAndValidate(
+            FOREIGN_KEY_DATABASE,
+            8,
+            true,
+            *ChatHistoryMigrations,
+        ).use { database ->
+            listOf(
+                "chat_sessions" to 1,
+                "chat_messages" to 1,
+                "chat_agent_sessions" to 1,
+                "chat_agent_message_refs" to 1,
+                "chat_workspace_file_refs" to 1,
+            ).forEach { (table, expectedCount) ->
+                database.query("SELECT COUNT(*) FROM $table").use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals("$table rows were lost during migration", expectedCount, cursor.getInt(0))
+                }
+            }
+            database.query("PRAGMA foreign_key_check").use { cursor ->
+                assertFalse("Migration left foreign-key violations", cursor.moveToFirst())
             }
         }
     }
@@ -276,5 +316,6 @@ class ChatHistoryMigrationTest {
         const val TEST_DATABASE = "chat-history-migration-test"
         const val BRANCH_REF_DATABASE = "chat-history-branch-ref-migration-test"
         const val MALFORMED_JSON_DATABASE = "chat-history-malformed-json-migration-test"
+        const val FOREIGN_KEY_DATABASE = "chat-history-foreign-key-migration-test"
     }
 }

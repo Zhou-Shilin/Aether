@@ -294,7 +294,7 @@ class SharedAetherExtensionManager(
                     }
                     return
                 }
-                val result = runCatching { hostHandler(method, args) }
+                val result = runCatchingCancellable { hostHandler(method, args) }
                 bridge.sendAetherHostResult(
                     callId = callId,
                     result = result.getOrDefault(JsonObject(emptyMap())),

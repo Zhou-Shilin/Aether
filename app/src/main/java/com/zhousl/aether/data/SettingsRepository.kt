@@ -1,8 +1,10 @@
 package com.zhousl.aether.data
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -14,32 +16,55 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-private val Context.dataStore by preferencesDataStore(name = "aether_settings")
+private val Context.dataStore by preferencesDataStore(
+    name = "aether_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
+private val Context.catalogCacheDataStore by preferencesDataStore(
+    name = "aether_model_catalog_cache",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 class SettingsRepository(
     private val context: Context,
 ) {
-    suspend fun loadModelCatalogCache(): Map<String, ModelCatalogInfo> = context.dataStore.data.first()
-        .let { preferences -> parseModelCatalogCache(preferences[MODEL_CATALOG_CACHE_JSON].orEmpty()) }
+    suspend fun loadModelCatalogCache(): Map<String, ModelCatalogInfo> {
+        migrateLegacyCatalogCaches()
+        return context.catalogCacheDataStore.data.first()
+            .let { preferences -> parseModelCatalogCache(preferences[MODEL_CATALOG_CACHE_JSON].orEmpty()) }
+    }
 
     suspend fun saveModelCatalogCache(cache: Map<String, ModelCatalogInfo>) {
-        context.dataStore.edit { preferences ->
+        migrateLegacyCatalogCaches()
+        context.catalogCacheDataStore.edit { preferences ->
             val merged = parseModelCatalogCache(preferences[MODEL_CATALOG_CACHE_JSON].orEmpty()) + cache
             preferences[MODEL_CATALOG_CACHE_JSON] = serializeModelCatalogCache(merged)
         }
     }
 
-    suspend fun loadThinkingCatalogCache(): Map<String, List<String>> = context.dataStore.data.first()
+    suspend fun loadThinkingCatalogCache(): Map<String, List<String>> {
+        migrateLegacyCatalogCaches()
+        return context.catalogCacheDataStore.data.first()
         .let { preferences -> parseThinkingCatalogCache(preferences[THINKING_CATALOG_CACHE_JSON].orEmpty()).levels }
+    }
 
-    suspend fun loadThinkingLevelMapsCache(): Map<String, Map<String, String>> = context.dataStore.data.first()
+    suspend fun loadThinkingLevelMapsCache(): Map<String, Map<String, String>> {
+        migrateLegacyCatalogCaches()
+        return context.catalogCacheDataStore.data.first()
         .let { preferences -> parseThinkingCatalogCache(preferences[THINKING_CATALOG_CACHE_JSON].orEmpty()).clamps }
+    }
 
-    suspend fun loadReasoningModelsCache(): Set<String> = context.dataStore.data.first()
+    suspend fun loadReasoningModelsCache(): Set<String> {
+        migrateLegacyCatalogCaches()
+        return context.catalogCacheDataStore.data.first()
         .let { preferences -> parseThinkingCatalogCache(preferences[THINKING_CATALOG_CACHE_JSON].orEmpty()).reasoningModels }
+    }
 
-    suspend fun loadModelLimitsCache(): Map<String, ModelsDevModelLimits> = context.dataStore.data.first()
+    suspend fun loadModelLimitsCache(): Map<String, ModelsDevModelLimits> {
+        migrateLegacyCatalogCaches()
+        return context.catalogCacheDataStore.data.first()
         .let { preferences -> parseThinkingCatalogCache(preferences[THINKING_CATALOG_CACHE_JSON].orEmpty()).limits }
+    }
 
     suspend fun saveThinkingCatalogCache(
         cache: Map<String, List<String>>,
@@ -48,7 +73,8 @@ class SettingsRepository(
         limits: Map<String, ModelsDevModelLimits> = emptyMap(),
     ) {
         if (cache.isEmpty() && levelMaps.isEmpty() && reasoningModels.isEmpty() && limits.isEmpty()) return
-        context.dataStore.edit { preferences ->
+        migrateLegacyCatalogCaches()
+        context.catalogCacheDataStore.edit { preferences ->
             val existing = parseThinkingCatalogCache(preferences[THINKING_CATALOG_CACHE_JSON].orEmpty())
             val mergedLevels = existing.levels + cache
             val mergedLevelMaps = (existing.clamps - cache.keys) + levelMaps
@@ -60,6 +86,25 @@ class SettingsRepository(
                 mergedReasoningModels,
                 mergedLimits,
             )
+        }
+    }
+
+    private suspend fun migrateLegacyCatalogCaches() {
+        val legacy = context.dataStore.data.first()
+        val modelCache = legacy[MODEL_CATALOG_CACHE_JSON]
+        val thinkingCache = legacy[THINKING_CATALOG_CACHE_JSON]
+        if (modelCache == null && thinkingCache == null) return
+        context.catalogCacheDataStore.edit { cache ->
+            if (cache[MODEL_CATALOG_CACHE_JSON] == null && modelCache != null) {
+                cache[MODEL_CATALOG_CACHE_JSON] = modelCache
+            }
+            if (cache[THINKING_CATALOG_CACHE_JSON] == null && thinkingCache != null) {
+                cache[THINKING_CATALOG_CACHE_JSON] = thinkingCache
+            }
+        }
+        context.dataStore.edit { preferences ->
+            preferences.remove(MODEL_CATALOG_CACHE_JSON)
+            preferences.remove(THINKING_CATALOG_CACHE_JSON)
         }
     }
     suspend fun initializeLanguageIfNeeded() {

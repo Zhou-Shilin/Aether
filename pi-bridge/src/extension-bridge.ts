@@ -122,6 +122,7 @@ function requestHost(method: string, args: JsonObject): Promise<JsonObject> {
       pendingHostCalls.delete(callId);
       reject(new Error(`Aether host call timed out: ${method}`));
     }, 2 * 60 * 1000);
+    timeout.unref();
     pendingHostCalls.set(callId, { resolve, reject, timeout });
   });
 }
@@ -384,6 +385,13 @@ async function main(): Promise<void> {
       },
     );
   }
+  for (const [callId, pending] of pendingHostCalls) {
+    clearTimeout(pending.timeout);
+    pending.reject(new Error("pi-bridge input closed."));
+    pendingHostCalls.delete(callId);
+  }
+  subscriberRequestIds.clear();
+  activeOperationRequestIds.clear();
 }
 
 main().catch((error) => {

@@ -261,7 +261,7 @@ class AgentModeController(
 
             val liveSettings = if (hasRefreshedAuthorization) authorizationSettings else settings
             val previousOrientationOverride = displayOrientationOverride
-            runCatching {
+            runCatchingCancellable {
                 val requestedOrientation = phoneUseDisplayOrientationRequested(liveSettings, action, arguments)
                 if (action == "launch") require(arguments.optString("target").trim().isNotBlank()) { "Missing required 'target' argument." }
                 val returnToAether = phoneUseReturnToAetherRequested(liveSettings, action, arguments)

@@ -58,7 +58,7 @@ class SharedProviderModelCatalogClient(engine: HttpClientEngine? = null) {
 
     suspend fun fetchModelInfo(options: List<ProviderModelOption>): Map<String, SharedModelCatalogInfo> {
         if (options.isEmpty()) return emptyMap()
-        return runCatching {
+        return runCatchingCancellable {
             val models = (fetchPublicCatalog()?.get("models") as? JsonObject).orEmpty()
             val matched = withContext(Dispatchers.Default) {
                 val catalog = buildMap {
@@ -101,8 +101,8 @@ class SharedProviderModelCatalogClient(engine: HttpClientEngine? = null) {
 
     suspend fun fetchThinkingCatalog(
         options: List<ProviderModelOption>,
-    ): SharedThinkingCatalogResult = runCatching {
-        val catalog = fetchPublicCatalog() ?: return@runCatching SharedThinkingCatalogResult()
+    ): SharedThinkingCatalogResult = runCatchingCancellable {
+        val catalog = fetchPublicCatalog() ?: return@runCatchingCancellable SharedThinkingCatalogResult()
         withContext(Dispatchers.Default) {
             val resolved = resolveModelsDevCapabilities(catalog, options)
             SharedThinkingCatalogResult(
@@ -134,9 +134,9 @@ class SharedProviderModelCatalogClient(engine: HttpClientEngine? = null) {
 
     private suspend fun fetchPublicProviderModels(
         definition: PiProviderDefinition,
-    ): SharedProviderModelsResult = runCatching {
+    ): SharedProviderModelsResult = runCatchingCancellable {
         val catalog = fetchPublicCatalog()
-            ?: return@runCatching SharedProviderModelsResult(
+            ?: return@runCatchingCancellable SharedProviderModelsResult(
                 emptyList(),
                 "No provider catalog was returned by models.dev.",
             )
@@ -158,9 +158,9 @@ class SharedProviderModelCatalogClient(engine: HttpClientEngine? = null) {
         }
     }
 
-    private suspend fun fetchSharedLabLogo(labId: String): SharedLabLogo? = runCatching {
+    private suspend fun fetchSharedLabLogo(labId: String): SharedLabLogo? = runCatchingCancellable {
         val response = client.get("$SharedModelLogoBaseUrl/$labId.svg")
-        if (!response.status.isSuccess()) return@runCatching null
+        if (!response.status.isSuccess()) return@runCatchingCancellable null
         val body = response.body<String>()
         withContext(Dispatchers.Default) { parseSharedLabLogo(body) }
     }.getOrNull()
@@ -182,7 +182,7 @@ class SharedProviderModelCatalogClient(engine: HttpClientEngine? = null) {
     }
 
     private suspend fun fetchProviderModels(config: LlmProviderConfig): SharedProviderModelsResult {
-        return runCatching {
+        return runCatchingCancellable {
             val modelsUrl = modelsEndpoint(config.baseUrl)
             val response = client.get(modelsUrl) {
                 headers {
@@ -197,13 +197,13 @@ class SharedProviderModelCatalogClient(engine: HttpClientEngine? = null) {
             }
             val body = response.body<String>()
             if (!response.status.isSuccess()) {
-                return@runCatching SharedProviderModelsResult(
+                return@runCatchingCancellable SharedProviderModelsResult(
                     emptyList(),
                     body.ifBlank { "HTTP ${response.status.value}" },
                 )
             }
             val root = Json.parseToJsonElement(body) as? JsonObject
-                ?: return@runCatching SharedProviderModelsResult(emptyList(), "Invalid model response.")
+                ?: return@runCatchingCancellable SharedProviderModelsResult(emptyList(), "Invalid model response.")
             val models = (root["data"] as? JsonArray)
                 ?.mapNotNull { entry ->
                     (entry as? JsonObject)

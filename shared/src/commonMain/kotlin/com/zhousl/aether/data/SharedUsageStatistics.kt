@@ -48,7 +48,23 @@ data class SharedUsageStatisticsReport(
 
 suspend fun SharedChatHistoryStore.loadUsageStatistics(
     nowMillis: Long = platformCurrentTimeMillis(),
-): SharedUsageStatisticsReport = buildSharedUsageStatisticsReport(loadAll(), nowMillis)
+): SharedUsageStatisticsReport {
+    // Keep only fields used by aggregation so attachments from earlier sessions can be released.
+    val sessions = mapSessions { session ->
+        session.copy(messages = session.messages.map { message ->
+            PersistedChatMessage(
+                id = message.id,
+                text = "",
+                fromUser = message.fromUser,
+                usage = message.usage,
+                createdAtMillis = message.createdAtMillis,
+                completedAtMillis = message.completedAtMillis,
+                firstTokenLatencyMillis = message.firstTokenLatencyMillis,
+            )
+        })
+    }
+    return buildSharedUsageStatisticsReport(sessions, nowMillis)
+}
 
 fun buildSharedUsageStatisticsReport(
     sessions: List<PersistedChatSession>,

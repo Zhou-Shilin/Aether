@@ -111,10 +111,23 @@ val Migration5To6 = object : Migration(5, 6) {
 /** Remove legacy per-chat Skill/MCP activation state. Pi's SessionManager is now authoritative. */
 val Migration6To7 = object : Migration(6, 7) {
     override fun migrate(connection: SQLiteConnection) {
-        connection.execSQL("PRAGMA foreign_keys=OFF")
+        // Room executes migrations in a transaction, so this PRAGMA is ignored. Back up
+        // the foreign-key graph and drop dependants first to avoid cascading history loss.
+        connection.execSQL("CREATE TABLE `_chat_sessions_backup` AS SELECT * FROM `chat_sessions`")
+        connection.execSQL("CREATE TABLE `_chat_agent_sessions_backup` AS SELECT * FROM `chat_agent_sessions`")
+        connection.execSQL("CREATE TABLE `_chat_agent_message_refs_backup` AS SELECT * FROM `chat_agent_message_refs`")
+        connection.execSQL("CREATE TABLE `_chat_messages_backup` AS SELECT * FROM `chat_messages`")
+        connection.execSQL("CREATE TABLE `_chat_workspace_file_refs_backup` AS SELECT * FROM `chat_workspace_file_refs`")
+        connection.execSQL("CREATE TABLE `_chat_state_meta_backup` AS SELECT * FROM `chat_state_meta`")
+        connection.execSQL("DROP TABLE `chat_workspace_file_refs`")
+        connection.execSQL("DROP TABLE `chat_agent_message_refs`")
+        connection.execSQL("DROP TABLE `chat_messages`")
+        connection.execSQL("DROP TABLE `chat_agent_sessions`")
+        connection.execSQL("DROP TABLE `chat_state_meta`")
+        connection.execSQL("DROP TABLE `chat_sessions`")
         connection.execSQL(
             """
-            CREATE TABLE IF NOT EXISTS `chat_sessions_new` (
+            CREATE TABLE `chat_sessions` (
                 `id` TEXT NOT NULL,
                 `title` TEXT NOT NULL,
                 `preview` TEXT NOT NULL,
@@ -129,18 +142,37 @@ val Migration6To7 = object : Migration(6, 7) {
         )
         connection.execSQL(
             """
-            INSERT INTO `chat_sessions_new` (
+            INSERT INTO `chat_sessions` SELECT
                 `id`, `title`, `preview`, `hasCustomTitle`, `agentModeEnabled`,
                 `chromeEnabled`, `selectedModelKey`, `sortOrder`
-            )
-            SELECT `id`, `title`, `preview`, `hasCustomTitle`, `agentModeEnabled`,
-                `chromeEnabled`, `selectedModelKey`, `sortOrder`
-            FROM `chat_sessions`
+            FROM `_chat_sessions_backup`
             """.trimIndent(),
         )
-        connection.execSQL("DROP TABLE `chat_sessions`")
-        connection.execSQL("ALTER TABLE `chat_sessions_new` RENAME TO `chat_sessions`")
-        connection.execSQL("PRAGMA foreign_keys=ON")
+        connection.execSQL("CREATE TABLE `chat_agent_sessions` (`chatSessionId` TEXT NOT NULL, `piSessionId` TEXT NOT NULL, `jsonlPath` TEXT NOT NULL, `runtime` TEXT NOT NULL, `migrationVersion` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`chatSessionId`), FOREIGN KEY(`chatSessionId`) REFERENCES `chat_sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+        connection.execSQL("INSERT INTO `chat_agent_sessions` SELECT * FROM `_chat_agent_sessions_backup`")
+        connection.execSQL("CREATE UNIQUE INDEX `index_chat_agent_sessions_piSessionId` ON `chat_agent_sessions` (`piSessionId`)")
+        connection.execSQL("CREATE TABLE `chat_messages` (`sessionId` TEXT NOT NULL, `id` TEXT NOT NULL, `position` INTEGER NOT NULL, `messageJson` TEXT NOT NULL, `author` TEXT NOT NULL, `text` TEXT NOT NULL, `createdAtMillis` INTEGER, `responseGroupId` TEXT, `displayKind` TEXT, `messageSchemaVersion` INTEGER NOT NULL, `hasUsageStatistics` INTEGER NOT NULL, `isIncomplete` INTEGER NOT NULL, PRIMARY KEY(`sessionId`, `id`), FOREIGN KEY(`sessionId`) REFERENCES `chat_sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+        connection.execSQL("INSERT INTO `chat_messages` SELECT * FROM `_chat_messages_backup`")
+        connection.execSQL("CREATE UNIQUE INDEX `index_chat_messages_sessionId_position` ON `chat_messages` (`sessionId`, `position`)")
+        connection.execSQL("CREATE INDEX `index_chat_messages_sessionId_responseGroupId` ON `chat_messages` (`sessionId`, `responseGroupId`)")
+        connection.execSQL("CREATE INDEX `index_chat_messages_sessionId_author` ON `chat_messages` (`sessionId`, `author`)")
+        connection.execSQL("CREATE INDEX `index_chat_messages_hasUsageStatistics` ON `chat_messages` (`hasUsageStatistics`)")
+        connection.execSQL("CREATE TABLE `chat_agent_message_refs` (`chatSessionId` TEXT NOT NULL, `aetherMessageId` TEXT NOT NULL, `piEntryId` TEXT NOT NULL, `ordinal` INTEGER NOT NULL, PRIMARY KEY(`chatSessionId`, `aetherMessageId`, `piEntryId`), FOREIGN KEY(`chatSessionId`, `aetherMessageId`) REFERENCES `chat_messages`(`sessionId`, `id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+        connection.execSQL("INSERT INTO `chat_agent_message_refs` SELECT * FROM `_chat_agent_message_refs_backup`")
+        connection.execSQL("CREATE INDEX `index_chat_agent_message_refs_chatSessionId_piEntryId` ON `chat_agent_message_refs` (`chatSessionId`, `piEntryId`)")
+        connection.execSQL("CREATE INDEX `index_chat_agent_message_refs_chatSessionId_aetherMessageId` ON `chat_agent_message_refs` (`chatSessionId`, `aetherMessageId`)")
+        connection.execSQL("CREATE TABLE `chat_workspace_file_refs` (`sessionId` TEXT NOT NULL, `messageId` TEXT NOT NULL, `path` TEXT NOT NULL, PRIMARY KEY(`sessionId`, `messageId`, `path`), FOREIGN KEY(`sessionId`, `messageId`) REFERENCES `chat_messages`(`sessionId`, `id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+        connection.execSQL("INSERT INTO `chat_workspace_file_refs` SELECT * FROM `_chat_workspace_file_refs_backup`")
+        connection.execSQL("CREATE INDEX `index_chat_workspace_file_refs_path` ON `chat_workspace_file_refs` (`path`)")
+        connection.execSQL("CREATE TABLE `chat_state_meta` (`id` TEXT NOT NULL, `currentSessionId` TEXT, `roomMigrationComplete` INTEGER NOT NULL, `workspaceFileRefsComplete` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`currentSessionId`) REFERENCES `chat_sessions`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL)")
+        connection.execSQL("INSERT INTO `chat_state_meta` SELECT * FROM `_chat_state_meta_backup`")
+        connection.execSQL("CREATE INDEX `index_chat_state_meta_currentSessionId` ON `chat_state_meta` (`currentSessionId`)")
+        connection.execSQL("DROP TABLE `_chat_sessions_backup`")
+        connection.execSQL("DROP TABLE `_chat_agent_sessions_backup`")
+        connection.execSQL("DROP TABLE `_chat_agent_message_refs_backup`")
+        connection.execSQL("DROP TABLE `_chat_messages_backup`")
+        connection.execSQL("DROP TABLE `_chat_workspace_file_refs_backup`")
+        connection.execSQL("DROP TABLE `_chat_state_meta_backup`")
     }
 }
 

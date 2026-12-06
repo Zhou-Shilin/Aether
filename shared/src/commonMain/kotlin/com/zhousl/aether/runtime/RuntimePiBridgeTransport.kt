@@ -1,5 +1,6 @@
 package com.zhousl.aether.runtime
 
+import com.zhousl.aether.data.runCatchingCancellable
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +56,7 @@ class RuntimePiBridgeTransport(
             activeProcess = started
             exitMonitor?.cancel()
             exitMonitor = scope.launch {
-                runCatching { started.awaitExit() }
+                runCatchingCancellable { started.awaitExit() }
                 mutex.withLock {
                     if (activeProcess === started) {
                         activeProcess = null

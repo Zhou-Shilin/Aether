@@ -2,6 +2,7 @@ package com.zhousl.aether.runtime
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -31,5 +32,24 @@ class BridgeFrameCodecTest {
 
         assertEquals(listOf("added 1 package in 7s"), malformedLines)
         assertEquals(listOf("install"), frames.map { it["id"].toString().trim('"') })
+    }
+
+    @Test
+    fun dropsOversizedFramesAndContinuesParsingAtNextLine() {
+        val malformedLines = mutableListOf<String>()
+        val codec = BridgeFrameCodec { line, _ -> malformedLines += line }
+        val input = "x".repeat(4 * 1024 * 1024 + 1) + "\n{\"id\":\"next\"}\n"
+
+        val frames = codec.append(input.encodeToByteArray())
+
+        assertEquals(1, malformedLines.size)
+        assertEquals(listOf("next"), frames.map { it["id"].toString().trim('"') })
+    }
+
+    @Test
+    fun rejectsOversizedOutboundFrames() {
+        val frame = buildJsonObject { put("payload", "x".repeat(4 * 1024 * 1024)) }
+
+        assertFailsWith<IllegalArgumentException> { BridgeFrameCodec().encode(frame) }
     }
 }

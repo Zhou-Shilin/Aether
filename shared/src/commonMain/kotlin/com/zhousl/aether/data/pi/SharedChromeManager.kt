@@ -16,11 +16,13 @@ import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import io.ktor.websocket.send
 import kotlin.io.encoding.Base64
+import com.zhousl.aether.data.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
@@ -34,6 +36,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -109,11 +112,15 @@ class SharedChromeManager(
         try {
             client.start()
         } catch (error: Throwable) {
-            client.stop()
-            RuntimeHostToolExecutor(runtime).execute(
-                "bash",
-                buildJsonObject { put("command", ChromeStopCommand) },
-            )
+            withContext(NonCancellable) {
+                runCatching { client.stop() }
+                runCatching {
+                    RuntimeHostToolExecutor(runtime).execute(
+                        "bash",
+                        buildJsonObject { put("command", ChromeStopCommand) },
+                    )
+                }
+            }
             throw error
         }
         chromeClient = client
@@ -130,7 +137,7 @@ class SharedChromeManager(
         }
         val client = chromeClient
         chromeClient = null
-        if (client != null) runCatching { client.stop() }
+        if (client != null) withContext(NonCancellable) { runCatching { client.stop() } }
         RuntimeHostToolExecutor(runtime).execute(
             "bash",
             buildJsonObject { put("command", ChromeStopCommand) },
@@ -142,7 +149,7 @@ class SharedChromeManager(
     suspend fun status(): JsonObject {
         platformBackend?.let { return it.status() }
         if (!started || chromeClient == null) return buildJsonObject { put("started", false) }
-        return runCatching {
+        return runCatchingCancellable {
             control(buildJsonObject { put("action", "status") })
         }.getOrElse { buildJsonObject { put("started", false); put("error", it.message.orEmpty()) } }
     }
@@ -173,7 +180,7 @@ class SharedChromeManager(
         }
         val owner = arguments.string("__aether_session_id")
         if (observeComputer() && owner.isNotBlank()) _displayState.value = if (_displayState.value.sessionId == owner) _displayState.value else SharedBrowserDisplayState(sessionId = owner)
-        return runCatching {
+        return runCatchingCancellable {
             val response = platformBackend?.let { executePlatformAction(it, arguments) }
                 ?: if (arguments.string("action").equals("stop", ignoreCase = true)) {
                     stop()
@@ -237,7 +244,7 @@ class SharedChromeManager(
         val encoded = response.string("screenshot_base64")
         var previewPath = response.string("preview_path")
         if (encoded.isNotBlank() && previewPath.isBlank()) {
-            previewPath = runCatching {
+            previewPath = runCatchingCancellable {
                 val root = "${runtime.workspaceRoot}/.aether/browser-previews"
                 runtime.fileSystem.createDirectories(root)
                 val extension = if (response.string("screenshot_mime_type").contains("jpeg")) "jpg" else "png"
@@ -678,7 +685,7 @@ private class ChromeCdpClient(
         val targetExists = pages().any { it.jsonObject.string("id") == targetId }
         check(targetExists) { "Browser tab '$targetId' was not found." }
         sessionId.takeIf(String::isNotBlank)?.let { existingSession ->
-            runCatching {
+            runCatchingCancellable {
                 send("Target.detachFromTarget", buildJsonObject { put("sessionId", existingSession) })
             }
         }
@@ -803,7 +810,7 @@ private class ChromeCdpClient(
     private suspend fun awaitBrowserWebSocketUrl(): String {
         val endpoint = withTimeoutOrNull(60_000) {
             while (true) {
-                val candidate = runCatching {
+                val candidate = runCatchingCancellable {
                     Json.parseToJsonElement(
                         httpClient.get("http://localhost:9222/json/version").bodyAsText()
                     ).jsonObject.string("webSocketDebuggerUrl")

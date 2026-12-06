@@ -6,6 +6,7 @@ import com.zhousl.aether.data.LlmMessage
 import com.zhousl.aether.data.LlmTextPart
 import com.zhousl.aether.data.ModelsDevModelLimits
 import com.zhousl.aether.data.SettingsRepository
+import com.zhousl.aether.data.runCatchingCancellable
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,7 +26,7 @@ class PiCompletionClient(
         modelsDevThinkingLevels: List<String>? = null,
         modelsDevLimits: ModelsDevModelLimits? = null,
         onEvent: (suspend (String, JSONObject) -> Unit)? = null,
-    ): Result<PiCompletionResult> = runCatching {
+    ): Result<PiCompletionResult> = runCatchingCancellable {
         val payload = JSONObject().apply {
             put(
                 "model_config",

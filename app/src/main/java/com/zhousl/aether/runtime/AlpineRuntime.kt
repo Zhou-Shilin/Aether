@@ -9,6 +9,7 @@ import com.zhousl.aether.data.AetherDiagnosticLogger
 import com.zhousl.aether.data.AlpineEnvironmentVariable
 import com.zhousl.aether.data.LocalRuntimeId
 import com.zhousl.aether.data.normalizeAlpineEnvironmentVariables
+import com.zhousl.aether.data.runCatchingCancellable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -19,11 +20,14 @@ import java.util.zip.GZIPInputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.atomic.AtomicInteger
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
@@ -174,7 +178,7 @@ class AlpineRuntime(
                 detail = "Alpine runtime assets are not bundled in this build.",
             )
         }
-        runCatching {
+        runCatchingCancellable {
             installFromAssets(onProgress)
         }.fold(
             onSuccess = {
@@ -576,7 +580,7 @@ class AlpineRuntime(
             }
             snapshot(run, AlpineDefaultTailBytes)
         } catch (cancellationException: CancellationException) {
-            runCatching { killExecutionByRunId(runId) }
+            withContext(NonCancellable) { runCatching { killExecutionByRunId(runId) } }
             throw cancellationException
         }
     }
@@ -1432,23 +1436,32 @@ class AlpineRuntime(
     )
 
     private object AlpineRunReaper {
+        private val scheduler = ScheduledThreadPoolExecutor(
+            1,
+            ThreadFactory { task ->
+                Thread(task, "aether-alpine-run-reaper").apply { isDaemon = true }
+            },
+        ).apply { removeOnCancelPolicy = true }
+
         fun watch(
             run: AlpineRun,
             runs: ConcurrentHashMap<String, AlpineRun>,
         ) {
-            Thread(
-                {
-                    runCatching { run.process?.waitFor() }
-                    Thread.sleep(5 * 60 * 1000L)
-                    if (run.process?.isAlive != true) {
-                        runs.remove(run.runId, run)
-                    }
-                },
-                "aether-alpine-run-${run.runId}",
-            ).apply {
-                isDaemon = true
-                start()
-            }
+            scheduleCheck(run, runs)
+        }
+
+        private fun scheduleCheck(
+            run: AlpineRun,
+            runs: ConcurrentHashMap<String, AlpineRun>,
+        ) {
+            scheduler.schedule({
+                if (runs[run.runId] !== run) return@schedule
+                if (run.process?.isAlive == true) {
+                    scheduleCheck(run, runs)
+                } else {
+                    scheduler.schedule({ runs.remove(run.runId, run) }, 5, TimeUnit.MINUTES)
+                }
+            }, 5, TimeUnit.SECONDS)
         }
     }
 

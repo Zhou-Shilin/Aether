@@ -10,6 +10,8 @@ import com.zhousl.aether.data.pi.SharedMcpServerConfig
 import com.zhousl.aether.runtime.MultiplatformLocalRuntime
 import com.zhousl.aether.runtime.SharedPiBridgeClient
 import kotlinx.serialization.Serializable
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -82,7 +84,7 @@ class SharedAppDataManager(
         return try {
             applyArchive(imported)
         } catch (error: Throwable) {
-            runCatching { applyArchive(previous) }
+            withContext(NonCancellable) { runCatching { applyArchive(previous) } }
             throw error
         }
     }
@@ -94,7 +96,7 @@ class SharedAppDataManager(
         )
         val sessions = historyStore.loadAll().map { it.copy(activeSkills = emptyList()) }
         val piSessions = sessions.mapNotNull { session ->
-            runCatching {
+            runCatchingCancellable {
                 val exported = bridgeClient.exportSessionJsonl(session.id)
                 val path = exported["exported_path"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val jsonl = path.takeIf(String::isNotBlank)

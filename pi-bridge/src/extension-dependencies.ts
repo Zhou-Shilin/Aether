@@ -11,6 +11,7 @@ const DEPENDENCY_FIELDS = [
 const INSTALL_MARKER_NAME = ".aether-install-complete";
 const INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
 const pendingInstalls = new Map<string, Promise<void>>();
+const activeInstallProcesses = new Set<ReturnType<typeof spawn>>();
 
 function readManifest(packageRoot: string): Record<string, unknown> | undefined {
   try {
@@ -90,11 +91,13 @@ function runNpmInstall(packageRoot: string): Promise<void> {
       env: process.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    activeInstallProcesses.add(child);
     let stdout = "";
     let stderr = "";
     child.stdout?.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
     child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
     let settled = false;
+    let forceKillTimeout: NodeJS.Timeout | undefined;
     const finish = (callback: () => void) => {
       if (settled) return;
       settled = true;
@@ -103,20 +106,50 @@ function runNpmInstall(packageRoot: string): Promise<void> {
     };
     const timeout = setTimeout(() => {
       child.kill("SIGTERM");
+      forceKillTimeout = setTimeout(() => child.kill("SIGKILL"), 1_000);
+      forceKillTimeout.unref();
       finish(() => reject(new Error("Timed out installing extension npm dependencies.")));
     }, INSTALL_TIMEOUT_MS);
-    child.once("error", (error) => finish(() => reject(error)));
-    child.once("close", (code, signal) => finish(() => {
-      if (code === 0) {
-        resolve();
-        return;
-      }
-      const details = (stderr || stdout).trim();
-      reject(new Error(
-        details || `npm ${command} exited with ${signal ?? `code ${code ?? "unknown"}`}.`,
-      ));
-    }));
+    timeout.unref();
+    child.once("error", (error) => {
+      activeInstallProcesses.delete(child);
+      if (forceKillTimeout) clearTimeout(forceKillTimeout);
+      finish(() => reject(error));
+    });
+    child.once("close", (code, signal) => {
+      activeInstallProcesses.delete(child);
+      if (forceKillTimeout) clearTimeout(forceKillTimeout);
+      finish(() => {
+        if (code === 0) {
+          resolve();
+          return;
+        }
+        const details = (stderr || stdout).trim();
+        reject(new Error(
+          details || `npm ${command} exited with ${signal ?? `code ${code ?? "unknown"}`}.`,
+        ));
+      });
+    });
   });
+}
+
+/** Stop package managers when the owning bridge loses its host process. */
+export async function shutdownExtensionDependencyInstalls(): Promise<void> {
+  const children = [...activeInstallProcesses];
+  await Promise.all(children.map((child) => new Promise<void>((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+    let forceKillTimeout: NodeJS.Timeout | undefined;
+    child.once("close", () => {
+      if (forceKillTimeout) clearTimeout(forceKillTimeout);
+      resolve();
+    });
+    child.kill("SIGTERM");
+    forceKillTimeout = setTimeout(() => child.kill("SIGKILL"), 1_000);
+    forceKillTimeout.unref();
+  })));
 }
 
 /** Install runtime dependencies once for a copied package. */
