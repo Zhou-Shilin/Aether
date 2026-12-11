@@ -2457,7 +2457,7 @@ private fun ConversationSessionStatsRow(stats: ConversationSessionStats) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
+            .padding(top = 6.dp, start = 12.dp, end = 12.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2466,14 +2466,14 @@ private fun ConversationSessionStatsRow(stats: ConversationSessionStats) {
             text = stringResource(R.string.chat_stats_turns_steps, stats.turns, stats.steps, rate),
             tint = tint,
         )
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(8.dp))
         SessionStatSegment(
             icon = LucideIcons.ChartNoAxesColumn,
             text = stringResource(R.string.chat_stats_tokens_cache, tokens, cache),
             tint = tint,
         )
         stats.contextPercent?.let { percent ->
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(8.dp))
             CircularProgressIndicator(
                 progress = { percent.coerceIn(0, 100) / 100f },
                 modifier = Modifier.size(11.dp),
@@ -2484,7 +2484,7 @@ private fun ConversationSessionStatsRow(stats: ConversationSessionStats) {
             Spacer(Modifier.width(4.dp))
             Text(
                 text = "$percent%",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = tint,
             )
         }
@@ -2499,17 +2499,17 @@ private fun SessionStatSegment(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(11.dp),
+            modifier = Modifier.size(10.dp),
         )
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             color = tint,
             maxLines = 1,
         )
