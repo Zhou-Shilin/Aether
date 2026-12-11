@@ -308,6 +308,7 @@
     <string name="statistics_cached_input">خواندن از کش</string>
     <string name="statistics_cache_write">نوشتن در کش</string>
     <string name="statistics_cache_tokens">توکن‌های کش</string>
+    <string name="statistics_cache_hit_rate">نرخ برخورد کش</string>
     <string name="statistics_speed">سرعت</string>
     <string name="statistics_speed_subtitle">نمونه های سرعت خروجی اخیر</string>
     <string name="statistics_no_speed_samples">هنوز هیچ نمونه سرعتی وجود ندارد</string>

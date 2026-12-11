@@ -2064,6 +2064,8 @@
 
     <string name="statistics_cache_tokens">Токены кэша</string>
 
+    <string name="statistics_cache_hit_rate">Доля попаданий в кэш</string>
+
     <string name="statistics_token_share_value">%1$s · %2$d%%</string>
 
     <string name="runtime_setup_message">Давайте подготовим рабочую область Alpine, используемую локальными инструментами Aether.</string>
