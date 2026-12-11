@@ -1191,9 +1191,9 @@ test("reports pinned bridge and Pi versions", async () => {
     const ping = await client.request("ping-1", "ping");
 
     assert.equal(ping.bridge_version, "2.0.0-alpha.0");
-    assert.equal(ping.pi_ai_version, "1.3.0");
-    assert.equal(ping.pi_agent_core_version, "1.3.0");
-    assert.equal(ping.pi_coding_agent_version, "1.3.0");
+    assert.equal(ping.pi_ai_version, "1.9.1");
+    assert.equal(ping.pi_agent_core_version, "1.9.1");
+    assert.equal(ping.pi_coding_agent_version, "1.9.1");
     assert.match(ping.node_version, /^v\d+\./);
   }
 });
@@ -2077,6 +2077,7 @@ test("falls back from developer to system only for a structured role rejection",
       base_url: `http://127.0.0.1:${address.port}/v1`,
       api_key: "secret-key",
       reasoning: true,
+      supports_developer_role: true,
       max_retries: 0,
     },
     system_prompt: "Reply briefly.",
@@ -2144,6 +2145,7 @@ test("recognizes explicit developer-role rejections across provider error format
         base_url: `http://127.0.0.1:${address.port}/v1`,
         api_key: "secret-key",
         reasoning: true,
+        supports_developer_role: true,
         max_retries: 0,
       },
       system_prompt: "Reply briefly.",
@@ -2199,6 +2201,7 @@ test("applies the developer-role fallback inside an agent turn", async (t) => {
         base_url: `http://127.0.0.1:${address.port}/v1`,
         api_key: "secret-key",
         reasoning: true,
+        supports_developer_role: true,
         max_retries: 0,
       }),
       reasoning: "low",
@@ -2862,9 +2865,9 @@ test("lists every built-in Pi provider and its model catalog", async () => {
   const catalog = await client.request("providers", "list_providers");
   const providers = catalog.providers;
 
-  // 42 bundled Pi providers minus the classifier-only typesafe provider.
-  assert.equal(providers.length, 41);
-  assert.equal(new Set(providers.map((provider) => provider.id)).size, 41);
+  // 44 bundled Pi providers minus the classifier-only typesafe provider.
+  assert.equal(providers.length, 43);
+  assert.equal(new Set(providers.map((provider) => provider.id)).size, 43);
   assert.ok(providers.every((provider) => provider.models.length > 0));
   assert.ok(providers.every((provider) => provider.models.every((model) => model.id)));
 

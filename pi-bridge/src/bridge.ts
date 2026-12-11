@@ -37,7 +37,6 @@ import {
   type StreamOptions,
   type TextContent,
   type Usage,
-  Type,
 } from "@earendil-works/pi-ai";
 import {
   builtinProviders,
@@ -75,7 +74,7 @@ import {
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
-import type { TSchema } from "typebox";
+import { Type, type TSchema } from "typebox";
 import {
   discoverAetherExtensionPaths,
   discoverPackageExtensionPaths,
@@ -104,9 +103,9 @@ reserveProtocolStdout();
 registerBunOAuthFlows();
 
 const BRIDGE_VERSION = "2.0.0-alpha.0";
-const PI_AI_VERSION = "1.3.0";
-const PI_AGENT_CORE_VERSION = "1.3.0";
-const PI_CODING_AGENT_VERSION = "1.3.0";
+const PI_AI_VERSION = "1.9.1";
+const PI_AGENT_CORE_VERSION = "1.9.1";
+const PI_CODING_AGENT_VERSION = "1.9.1";
 const AETHER_LOOPBACK_OAUTH_CALLBACK_HOST = "127.0.0.1";
 const OAUTH_FETCH_MAX_ATTEMPTS = 3;
 const DEFAULT_AGENT_RETRY_MAX_RETRIES = 5;
@@ -1050,7 +1049,7 @@ function normalizeModelConfig(rawValue: unknown): ModelConfig {
     custom_headers: normalizeHeaders(raw.custom_headers),
     service_tier: asString(raw.service_tier).trim() || undefined,
     compatibility_mode: asBoolean(raw.compatibility_mode, false),
-    supports_developer_role: raw.supports_developer_role === false ? false : undefined,
+    supports_developer_role: typeof raw.supports_developer_role === "boolean" ? raw.supports_developer_role : undefined,
     reasoning: asBoolean(raw.reasoning, false),
     thinking_level_map: normalizeThinkingLevelMap(raw.thinking_level_map),
     models_dev: normalizeModelsDevMetadata(raw.models_dev),
@@ -1154,6 +1153,10 @@ function enrichAssistantErrorMessage(
     enriched = fetchError;
   } else if (normalized === "connection error." || normalized === "connection error") {
     enriched = `Connection error: ${fetchError}`;
+  } else if (normalized.startsWith("connection error")) {
+    // Pi 1.9 formats the underlying cause directly after "Connection error.:".
+    const cause = current.replace(/^connection error[.:]?\s*/i, "").trim();
+    enriched = `Connection error: ${cause || fetchError}`;
   } else if (
     normalized === "request timed out." ||
     normalized === "request timed out" ||
@@ -1419,9 +1422,9 @@ function createAetherModel(config: ModelConfig): Model<string> {
     contextWindow: config.context_window ?? 128000,
     maxTokens: config.max_tokens ?? 16384,
     headers: config.custom_headers,
-    ...(config.supports_developer_role === false
-      ? { compat: { supportsDeveloperRole: false } }
-      : {}),
+    ...(config.supports_developer_role === undefined
+      ? {}
+      : { compat: { supportsDeveloperRole: config.supports_developer_role } }),
   } as Model<string>;
 }
 
@@ -1808,14 +1811,19 @@ function emptyUsage(): Usage {
 
 function usagePayload(usage: Usage | undefined): JsonObject {
   if (!usage) return {};
-  return {
+  const payload: JsonObject = {
     input_tokens: usage.input,
     output_tokens: usage.output,
     total_tokens: usage.totalTokens,
-    reasoning_tokens: usage.reasoning,
     cached_input_tokens: usage.cacheRead,
     cache_write_tokens: usage.cacheWrite,
   };
+  // Pi 1.9 always normalizes reasoning to 0; only surface a value that was
+  // actually reported so hosts can keep hiding the field when it is absent.
+  if (usage.reasoning !== undefined && usage.reasoning > 0) {
+    payload.reasoning_tokens = usage.reasoning;
+  }
+  return payload;
 }
 
 function assistantText(message: AssistantMessage): string {
