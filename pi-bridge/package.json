@@ -13,10 +13,10 @@
     "test:ping": "node dist/bridge.mjs --ping"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "1.3.0",
-    "@earendil-works/pi-ai": "1.3.0",
-    "@earendil-works/pi-coding-agent": "1.3.0",
-    "@earendil-works/pi-tui": "1.3.0",
+    "@earendil-works/pi-agent-core": "1.9.1",
+    "@earendil-works/pi-ai": "1.9.1",
+    "@earendil-works/pi-coding-agent": "1.9.1",
+    "@earendil-works/pi-tui": "1.9.1",
     "jiti": "2.7.0",
     "typebox": "1.3.7"
   },

@@ -37,22 +37,6 @@ const nodeBundleSourcePatches = {
         };
       },
     );
-    context.onLoad(
-      { filter: /@earendil-works\/pi-ai\/dist\/api\/openai-completions\.js$/ },
-      async ({ path }) => {
-        const source = await readFile(path, "utf8");
-        const original = "reasoning: rawUsage.completion_tokens_details?.reasoning_tokens || 0,";
-        const replacement =
-          "reasoning: rawUsage.completion_tokens_details?.reasoning_tokens ?? rawUsage.reasoning_tokens,";
-        if (!source.includes(original)) {
-          throw new Error("Pi OpenAI completion usage structure changed; update the reasoning token patch.");
-        }
-        return {
-          contents: source.replace(original, replacement),
-          loader: "js",
-        };
-      },
-    );
   },
 };
 
