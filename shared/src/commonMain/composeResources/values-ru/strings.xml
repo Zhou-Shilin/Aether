@@ -2115,4 +2115,6 @@
     <string name="settings_extension_phase_reloading">Перезагрузка расширений…</string>
     <string name="settings_extension_phase_refreshing">Обновление списка расширений…</string>
     <string name="settings_extension_operation_elapsed">Прошло: %1$d с. Установка больших пакетов может занять несколько минут.</string>
+    <string name="chat_stats_turns_steps">%1$d ходов %2$d шагов · %3$s tok/s</string>
+    <string name="chat_stats_tokens_cache">%1$s tok · попаданий в кэш %2$s</string>
 </resources>

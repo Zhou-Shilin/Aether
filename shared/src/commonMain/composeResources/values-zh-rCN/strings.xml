@@ -1132,4 +1132,6 @@
     <string name="settings_hosted_app_pin_requested">已向桌面发送添加快捷方式请求。</string>
     <string name="settings_hosted_app_pin_unavailable">当前桌面不支持固定快捷方式。</string>
     <string name="settings_hosted_app_removed">已卸载轻应用。</string>
+    <string name="chat_stats_turns_steps">%1$d 轮 %2$d 步 · %3$s tok/s</string>
+    <string name="chat_stats_tokens_cache">%1$s tok · 缓存命中 %2$s</string>
 </resources>

@@ -1134,4 +1134,6 @@
     <string name="settings_hosted_app_pin_requested">Shortcut request sent to launcher.</string>
     <string name="settings_hosted_app_pin_unavailable">Launcher pinning is unavailable on this device.</string>
     <string name="settings_hosted_app_removed">Hosted app uninstalled.</string>
+    <string name="chat_stats_turns_steps">%1$d turns %2$d steps · %3$s tok/s</string>
+    <string name="chat_stats_tokens_cache">%1$s tok · cache hit %2$s</string>
 </resources>
