@@ -64,6 +64,7 @@ class SharedUsageStatisticsTest {
         assertEquals(7, report.reasoningTokens)
         assertEquals(10, report.cachedInputTokens)
         assertEquals(10, report.cacheWriteTokens)
+        assertEquals(10.0 / 60.0, report.cacheHitRate!!, 0.0000001)
         assertEquals(75, report.largestTurnTokens)
         assertEquals(53, report.averageTurnTokens)
         assertEquals(10.0, report.averageOutputTokensPerSecond!!, 0.0000001)
@@ -258,4 +259,11 @@ class SharedUsageStatisticsTest {
         responseDurationMillis = duration,
         firstTokenLatencyMillis = latency,
     )
+
+    @Test
+    fun cacheHitRateIsUnavailableWithoutPromptTokens() {
+        val report = buildSharedUsageStatisticsReport(sessions = emptyList(), nowMillis = 10_000)
+
+        assertEquals(null, report.cacheHitRate)
+    }
 }

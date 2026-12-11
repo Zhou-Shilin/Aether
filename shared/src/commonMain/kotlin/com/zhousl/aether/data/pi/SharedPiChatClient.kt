@@ -87,7 +87,15 @@ data class SharedPiUsage(
     val cacheWriteTokensAvailable: Boolean = true,
     val outputDurationMillisAvailable: Boolean = true,
     val requestCount: Int = 1,
-)
+) {
+    val cacheHitRate: Double?
+        get() {
+            if (!inputTokensAvailable || !cachedInputTokensAvailable) return null
+            val promptTokens = inputTokens + cachedInputTokens +
+                if (cacheWriteTokensAvailable) cacheWriteTokens else 0L
+            return if (promptTokens > 0L) cachedInputTokens.toDouble() / promptTokens else null
+        }
+}
 
 data class SharedPiStreamingStatus(
     val text: String,
