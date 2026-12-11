@@ -3317,6 +3317,11 @@ private fun MessageStatisticsPopup(
                     ?: stringResource(R.string.statistics_unavailable),
             )
             MessageStatisticRow(
+                label = stringResource(R.string.statistics_cache_hit_rate),
+                value = usageStatistics?.cacheHitRate?.let(::formatPercent)
+                    ?: stringResource(R.string.statistics_unavailable),
+            )
+            MessageStatisticRow(
                 label = stringResource(R.string.statistics_output_rate),
                 value = usageStatistics?.outputTokensPerSecond?.let(::formatTokenRate)
                     ?: stringResource(R.string.statistics_unavailable),
@@ -3434,6 +3439,9 @@ private fun formatTokenCount(tokens: Long): String = when {
 
 private fun formatTokenRate(tokensPerSecond: Double): String =
     String.format(Locale.US, "%.1f tok/s", tokensPerSecond)
+
+private fun formatPercent(rate: Double): String =
+    String.format(Locale.US, "%.1f%%", rate * 100.0)
 
 private fun formatLatency(millis: Long): String =
     if (millis >= 1_000L) {

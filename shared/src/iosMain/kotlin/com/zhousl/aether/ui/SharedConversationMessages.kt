@@ -3262,6 +3262,10 @@ private fun SharedUsageStatisticsPanel(
                     ?.let(::formatSharedTokenCount),
             )
             SharedStatisticRow(
+                stringResource(Res.string.statistics_cache_hit_rate),
+                usage?.cacheHitRate?.let(::formatSharedPercent),
+            )
+            SharedStatisticRow(
                 stringResource(Res.string.statistics_output_rate),
                 metrics.outputTokensPerSecond?.let { "${formatSharedDecimal(it)} tok/s" },
             )
@@ -3768,6 +3772,9 @@ internal fun formatSharedThoughtDuration(durationMillis: Long): String {
         add("${seconds}s")
     }.joinToString(" ")
 }
+
+internal fun formatSharedPercent(rate: Double): String =
+    "${formatSharedDecimal(rate * 100.0)}%"
 
 internal fun formatSharedDecimal(value: Double): String {
     if (!value.isFinite()) return "-"

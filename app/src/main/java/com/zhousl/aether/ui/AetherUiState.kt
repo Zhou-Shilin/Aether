@@ -119,6 +119,14 @@ data class ChatUsageStatistics(
             if (startedAtMillis > 0L) (firstToken - startedAtMillis).coerceAtLeast(0L) else null
         }
 
+    val cacheHitRate: Double?
+        get() {
+            val cached = cachedInputTokens ?: return null
+            val input = inputTokens ?: return null
+            val promptTokens = input + cached + (cacheWriteTokens ?: 0L)
+            return if (promptTokens > 0L) cached.toDouble() / promptTokens else null
+        }
+
     val outputTokensPerSecond: Double?
         get() {
             val output = outputTokens ?: return null
