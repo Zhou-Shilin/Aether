@@ -2579,6 +2579,7 @@ private struct NativeStatisticsView: View {
             Section(model.text("Cache tokens", "缓存 token")) {
                 LabeledContent(model.text("Cached read", "缓存读取"), value: optionalTokens("cachedInputTokens"))
                 LabeledContent(model.text("Cached write", "缓存写入"), value: optionalTokens("cacheWriteTokens"))
+                LabeledContent(model.text("Cache hit rate", "缓存命中率"), value: optionalPercent("cacheHitRate"))
             }
             Section(model.text("History", "历史")) {
                 LabeledContent(model.text("Peak day", "峰值日期"), value: peakDay)
@@ -2654,6 +2655,13 @@ private struct NativeStatisticsView: View {
             return model.text("Unavailable", "暂无")
         }
         return formatTokens(value)
+    }
+
+    private func optionalPercent(_ key: String) -> String {
+        guard let value = (model.statistics[key] as? NSNumber)?.doubleValue else {
+            return model.text("Unavailable", "暂无")
+        }
+        return String(format: "%.1f%%", value * 100)
     }
 
     private func formatTokens(_ value: Int64) -> String {

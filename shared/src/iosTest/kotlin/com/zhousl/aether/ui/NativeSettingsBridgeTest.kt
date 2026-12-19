@@ -319,6 +319,7 @@ class NativeSettingsBridgeTest {
     fun snapshotExportsCompleteStatisticsAndAlpineState() {
         val statistics = com.zhousl.aether.data.SharedUsageStatisticsReport(
             totalTokens = 100,
+            inputTokens = 51,
             averageTurnTokens = 50,
             cachedInputTokens = 7,
             cacheWriteTokens = 42,
@@ -344,6 +345,7 @@ class NativeSettingsBridgeTest {
         assertEquals("50", snapshot["statistics"]!!.jsonObject["averageTurnTokens"]!!.jsonPrimitive.content)
         assertEquals("7", snapshot["statistics"]!!.jsonObject["cachedInputTokens"]!!.jsonPrimitive.content)
         assertEquals("42", snapshot["statistics"]!!.jsonObject["cacheWriteTokens"]!!.jsonPrimitive.content)
+        assertEquals("0.07", snapshot["statistics"]!!.jsonObject["cacheHitRate"]!!.jsonPrimitive.content)
         assertEquals(1, snapshot["statistics"]!!.jsonObject["allDailyTokenUsage"]!!.jsonArray.size)
         assertEquals(1, snapshot["statistics"]!!.jsonObject["recentSpeedSamples"]!!.jsonArray.size)
         assertTrue(snapshot["alpine"]!!.jsonObject["ready"]!!.jsonPrimitive.content.toBoolean())

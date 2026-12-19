@@ -44,7 +44,17 @@ data class SharedUsageStatisticsReport(
     val averageOutputTokensPerSecond: Double? = null,
     val averageFirstTokenLatencyMillis: Long? = null,
     val recentSpeedSamples: List<SharedSpeedSample> = emptyList(),
-)
+) {
+    /**
+     * Share of prompt tokens served from the provider cache. Pi reports `input` without the
+     * cache read/write portions, so the full prompt is their sum.
+     */
+    val cacheHitRate: Double?
+        get() {
+            val promptTokens = inputTokens + cachedInputTokens + cacheWriteTokens
+            return if (promptTokens > 0L) cachedInputTokens.toDouble() / promptTokens else null
+        }
+}
 
 suspend fun SharedChatHistoryStore.loadUsageStatistics(
     nowMillis: Long = platformCurrentTimeMillis(),
