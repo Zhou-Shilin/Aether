@@ -380,6 +380,11 @@ internal fun StatisticsSettingsPage(
                     label = stringResource(R.string.statistics_cache_write),
                     value = formatSettingsTokenCount(report.cacheWriteTokens),
                 )
+                HistoryPeakRow(
+                    label = stringResource(R.string.statistics_cache_hit_rate),
+                    value = report.cacheHitRate?.let(::formatSettingsPercent)
+                        ?: stringResource(R.string.statistics_unavailable),
+                )
             }
         }
 
@@ -833,6 +838,9 @@ internal fun formatSettingsTokenCount(tokens: Long): String = when {
 internal fun formatSettingsTokenRate(tokensPerSecond: Double): String =
     String.format(Locale.US, "%.1f tok/s", tokensPerSecond)
 
+internal fun formatSettingsPercent(rate: Double): String =
+    String.format(Locale.US, "%.1f%%", rate * 100.0)
+
 internal fun formatSettingsDuration(millis: Long): String =
     if (millis >= 1_000L) {
         String.format(Locale.US, "%.2fs", millis / 1000.0)
@@ -855,7 +863,13 @@ internal data class UsageStatisticsReport(
     val averageOutputTokensPerSecond: Double?,
     val averageFirstTokenLatencyMillis: Long?,
     val recentSpeedSamples: List<SpeedSample>,
-)
+) {
+    val cacheHitRate: Double?
+        get() {
+            val promptTokens = inputTokens + cachedInputTokens + cacheWriteTokens
+            return if (promptTokens > 0L) cachedInputTokens.toDouble() / promptTokens else null
+        }
+}
 
 internal data class DailyTokenUsage(
     val date: LocalDate,

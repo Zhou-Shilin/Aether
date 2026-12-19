@@ -9428,6 +9428,7 @@ internal fun buildNativeSettingsSnapshot(
         put("reasoningTokens", statistics.reasoningTokens)
         put("cachedInputTokens", statistics.cachedInputTokens)
         put("cacheWriteTokens", statistics.cacheWriteTokens)
+        statistics.cacheHitRate?.let { put("cacheHitRate", it) }
         put("sessionCount", statistics.sessionCount)
         put("messageCount", statistics.messageCount)
         put("turnCount", statistics.turnCount)

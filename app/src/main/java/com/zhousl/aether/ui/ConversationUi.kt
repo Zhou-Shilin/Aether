@@ -417,6 +417,9 @@ fun ConversationScreen(
         messages.sumOf { message -> message.usageStatistics?.totalTokens ?: 0L }
             .takeIf { it > 0L }
     }
+    val sessionStats = remember(messages, compactSuggestion.percent) {
+        buildConversationSessionStats(messages, compactSuggestion.percent)
+    }
     val compactSuggestionText = compactSuggestion.percent?.let { percent ->
         stringResource(R.string.chat_compact_thread_context_percent, percent)
     } ?: stringResource(R.string.chat_compact_thread_context)
@@ -786,6 +789,7 @@ fun ConversationScreen(
             ConversationComposerOverlay(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 conversationStateKey = conversationStateKey,
+                sessionStats = sessionStats,
                 onBodyHeightChanged = { composerBodyHeightPx = it },
                 value = inputValue,
                 attachments = draftAttachments,

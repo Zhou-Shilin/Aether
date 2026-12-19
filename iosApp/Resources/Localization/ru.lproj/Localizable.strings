@@ -25,6 +25,7 @@
 "Back up or restore settings, providers, skills, and conversations." = "Резервное копирование и восстановление настроек, провайдеров, навыков и диалогов.";
 "Base URL" = "Базовый URL";
 "Browser login" = "Вход через браузер";
+"Cache hit rate" = "Доля попаданий в кэш";
 "Cache tokens" = "Кэшировать токены";
 "Cached read" = "Чтение из кэша";
 "Cached write" = "Запись в кэш";

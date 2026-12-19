@@ -25,6 +25,7 @@
 "Back up or restore settings, providers, skills, and conversations." = "از تنظیمات، ارائه‌دهندگان، مهارت‌ها و گفتگوها پشتیبان بگیرید یا آن‌ها را بازیابی کنید.";
 "Base URL" = "نشانی پایه";
 "Browser login" = "ورود با مرورگر";
+"Cache hit rate" = "نرخ برخورد کش";
 "Cache tokens" = "توکن‌های کش";
 "Cached read" = "خواندن از کش";
 "Cached write" = "نوشتن در کش";

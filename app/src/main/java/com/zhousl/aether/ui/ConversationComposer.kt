@@ -92,6 +92,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -259,10 +260,59 @@ internal fun PendingSessionInputBubble(
     }
 }
 
+internal data class ConversationSessionStats(
+    val turns: Int = 0,
+    val steps: Int = 0,
+    val tokensPerSecond: Double? = null,
+    val totalTokens: Long? = null,
+    val cacheHitRate: Double? = null,
+    val contextPercent: Int? = null,
+)
+
+internal fun buildConversationSessionStats(
+    messages: List<ChatMessage>,
+    contextPercent: Int?,
+): ConversationSessionStats {
+    val visible = messages.filter { it.displayKind == MessageDisplayKind.Standard }
+    var promptTokens = 0L
+    var cachedTokens = 0L
+    var countedCache = false
+    visible.forEach { message ->
+        val usage = message.usageStatistics ?: return@forEach
+        val input = usage.inputTokens ?: return@forEach
+        val cached = usage.cachedInputTokens ?: return@forEach
+        promptTokens += input + cached + (usage.cacheWriteTokens ?: 0L)
+        cachedTokens += cached
+        countedCache = true
+    }
+    return ConversationSessionStats(
+        turns = visible.count { it.author == MessageAuthor.User },
+        steps = visible.sumOf { it.toolInvocations.size },
+        tokensPerSecond = visible.asReversed()
+            .firstNotNullOfOrNull { it.usageStatistics?.outputTokensPerSecond },
+        totalTokens = visible.sumOf { it.usageStatistics?.totalTokens ?: 0L }.takeIf { it > 0L },
+        cacheHitRate = if (countedCache && promptTokens > 0L) {
+            cachedTokens.toDouble() / promptTokens
+        } else {
+            null
+        },
+        contextPercent = contextPercent,
+    )
+}
+
+private fun formatCompactTokenCount(tokens: Long): String = when {
+    tokens >= 1_000_000_000L -> String.format(Locale.US, "%.1fB", tokens / 1_000_000_000.0)
+    tokens >= 10_000_000L -> String.format(Locale.US, "%.0fM", tokens / 1_000_000.0)
+    tokens >= 1_000_000L -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
+    tokens >= 1_000L -> String.format(Locale.US, "%.1fK", tokens / 1_000.0)
+    else -> tokens.toString()
+}
+
 @Composable
 internal fun ConversationComposerOverlay(
     modifier: Modifier = Modifier,
     conversationStateKey: String,
+    sessionStats: ConversationSessionStats,
     onBodyHeightChanged: (Int) -> Unit,
     value: String,
     attachments: List<ChatAttachment>,
@@ -372,8 +422,78 @@ internal fun ConversationComposerOverlay(
                         onSteerFollowUp = onSteerFollowUp,
                     )
                 }
+                ConversationSessionStatsRow(sessionStats)
             }
         }
+    }
+}
+
+@Composable
+private fun ConversationSessionStatsRow(stats: ConversationSessionStats) {
+    if (stats.turns <= 0 && stats.totalTokens == null) return
+    val rate = stats.tokensPerSecond?.let { String.format(Locale.US, "%.1f", it) } ?: "-"
+    val tokens = stats.totalTokens?.let(::formatCompactTokenCount) ?: "-"
+    val cache = stats.cacheHitRate?.let { "${(it * 100.0).roundToInt()}%" } ?: "-"
+    val tint = AetherOnSurfaceVariant.copy(alpha = 0.72f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, start = 12.dp, end = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SessionStatSegment(
+            icon = LucideIcons.RotateCcw,
+            text = stringResource(R.string.chat_stats_turns_steps, stats.turns, stats.steps, rate),
+            tint = tint,
+        )
+        Spacer(Modifier.width(8.dp))
+        SessionStatSegment(
+            icon = LucideIcons.ChartNoAxesColumn,
+            text = stringResource(R.string.chat_stats_tokens_cache, tokens, cache),
+            tint = tint,
+        )
+        stats.contextPercent?.let { percent ->
+            Spacer(Modifier.width(8.dp))
+            CircularProgressIndicator(
+                progress = { percent.coerceIn(0, 100) / 100f },
+                modifier = Modifier.size(11.dp),
+                color = tint,
+                trackColor = AetherOnSurfaceVariant.copy(alpha = 0.18f),
+                strokeWidth = 1.5.dp,
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "$percent%",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = tint,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionStatSegment(
+    icon: ImageVector,
+    text: String,
+    tint: Color,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(10.dp),
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = tint,
+            maxLines = 1,
+        )
     }
 }
 
