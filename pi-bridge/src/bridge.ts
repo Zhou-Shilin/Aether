@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
 import { stdin as input, stderr } from "node:process";
+import { Type } from "typebox";
 import {
   clampThinkingLevel,
   createModels,
@@ -31,7 +32,6 @@ import {
   type StreamOptions,
   type TextContent,
   type Usage,
-  Type,
 } from "@earendil-works/pi-ai";
 import {
   getBuiltinModels,
@@ -106,9 +106,9 @@ reserveProtocolStdout();
 registerBunOAuthFlows();
 
 const BRIDGE_VERSION = "2.0.0-alpha.0";
-const PI_AI_VERSION = "1.3.0";
-const PI_AGENT_CORE_VERSION = "1.3.0";
-const PI_CODING_AGENT_VERSION = "1.3.0";
+const PI_AI_VERSION = "1.8.0";
+const PI_AGENT_CORE_VERSION = "1.8.0";
+const PI_CODING_AGENT_VERSION = "1.8.0";
 const DEFAULT_AGENT_RETRY_MAX_RETRIES = 5;
 const RUNTIME_OPERATION_CHUNK_BYTES = 64 * 1024;
 const DEVELOPER_ROLE_ERROR_BODY_MAX_CHARS = 16 * 1024;
@@ -366,8 +366,11 @@ function enrichAssistantErrorMessage(
   if (message.stopReason !== "error") return message;
   const fetchError = tracker.lastFetchError?.trim();
   if (!fetchError) return message;
-  const current = (message.errorMessage ?? "").trim();
-  if (current.includes(fetchError)) return message;
+  const original = (message.errorMessage ?? "").trim();
+  const current = original.replace(/^Connection error\.(?=:)/i, "Connection error");
+  if (current.includes(fetchError)) {
+    return current === original ? message : { ...message, errorMessage: current };
+  }
   const normalized = current.toLowerCase();
   let enriched: string;
   if (!current) {
@@ -388,10 +391,8 @@ function enrichAssistantErrorMessage(
 }
 
 // SDKs such as OpenAI/Anthropic collapse low-level fetch errors into an opaque
-// "Connection error." message while burying the real cause on error.cause, and
-// pi-ai's error formatter reads only error.message. Track the attempt's fetch
-// failure and re-attach the real transport detail so retries and diagnostics
-// preserve it.
+// "Connection error." message even when a cause is available. Track the
+// attempt's fetch failure so retries and diagnostics retain transport details.
 function diagnosticProvider(provider: Provider): Provider {
   const wrap = (call: ProviderStreams["streamSimple"]): ProviderStreams["streamSimple"] =>
     (model, context, options) => {
@@ -639,8 +640,10 @@ function createAetherModel(config: ModelConfig): Model<string> {
     contextWindow: config.context_window ?? 128000,
     maxTokens: config.max_tokens ?? 16384,
     headers: config.custom_headers,
-    ...(config.supports_developer_role === false
-      ? { compat: { supportsDeveloperRole: false } }
+    // Preserve the custom provider's developer-to-system fallback even though
+    // Pi now uses the system role by default outside OpenAI's own API.
+    ...(config.pi_api === "openai-completions"
+      ? { compat: { supportsDeveloperRole: config.supports_developer_role !== false } }
       : {}),
   } as Model<string>;
 }
@@ -1861,7 +1864,12 @@ async function createSessionManager(
   payload: JsonObject,
 ): Promise<{ manager: SessionManager; existed: boolean }> {
   const explicitFile = asString(payload.session_file).trim();
-  if (explicitFile) return { manager: SessionManager.open(explicitFile, undefined, cwd), existed: true };
+  if (explicitFile) {
+    return {
+      manager: SessionManager.open(explicitFile, path.dirname(path.resolve(explicitFile)), cwd),
+      existed: true,
+    };
+  }
   const sessionDirectory = asString(
     payload.session_directory,
     path.join(os.homedir(), ".aether", "agent-sessions"),
