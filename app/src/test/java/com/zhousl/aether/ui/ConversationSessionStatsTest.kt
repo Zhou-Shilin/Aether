@@ -46,6 +46,31 @@ class ConversationSessionStatsTest {
     }
 
     @Test
+    fun keepsLatestSpeedAndWeightsOnlyKnownCacheReads() {
+        fun reply(id: String, usage: ChatUsageStatistics) =
+            ChatMessage(id = id, author = MessageAuthor.Agent, text = id, usageStatistics = usage)
+
+        val messages = listOf(
+            reply("first", ChatUsageStatistics(
+                inputTokens = 60, cachedInputTokens = 0, totalTokens = 65,
+                outputTokens = 5, outputDurationMillis = 1_000,
+            )),
+            reply("second", ChatUsageStatistics(
+                inputTokens = 10, cachedInputTokens = 30, totalTokens = 50,
+                outputTokens = 10, outputDurationMillis = 1_000,
+            )),
+            reply("estimated", ChatUsageStatistics(inputTokens = 1_000, totalTokens = 1_000)),
+            reply("compact", ChatUsageStatistics(totalTokens = 999)).copy(displayKind = MessageDisplayKind.CompactStatus),
+        )
+
+        val stats = buildConversationSessionStats(messages, contextPercent = null)
+
+        assertEquals(10.0, stats.tokensPerSecond!!, 0.0000001)
+        assertEquals(1_115L, stats.totalTokens)
+        assertEquals(0.3, stats.cacheHitRate!!, 0.0000001)
+    }
+
+    @Test
     fun hidesUnavailableValues() {
         val stats = buildConversationSessionStats(
             listOf(ChatMessage(id = "u1", author = MessageAuthor.User, text = "hello")),
@@ -53,9 +78,9 @@ class ConversationSessionStatsTest {
         )
 
         assertEquals(1, stats.turns)
-        assertEquals(null, stats.tokensPerSecond)
-        assertEquals(null, stats.totalTokens)
-        assertEquals(null, stats.cacheHitRate)
-        assertEquals(null, stats.contextPercent)
+        assertNull(stats.tokensPerSecond)
+        assertNull(stats.totalTokens)
+        assertNull(stats.cacheHitRate)
+        assertNull(stats.contextPercent)
     }
 }

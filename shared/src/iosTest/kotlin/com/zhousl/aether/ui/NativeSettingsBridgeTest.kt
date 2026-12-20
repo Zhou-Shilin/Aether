@@ -316,6 +316,23 @@ class NativeSettingsBridgeTest {
     }
 
     @Test
+    fun snapshotOmitsUnavailableCacheHitRateAndKeepsAnExplicitZero() {
+        fun snapshot(cacheHitRate: Double?) = Json.parseToJsonElement(
+            buildNativeSettingsSnapshot(
+                settings = AppSettings(),
+                providerConfigs = emptyList(),
+                installedSkills = emptyList(),
+                extensionSnapshot = SharedAetherExtensionSnapshot(),
+                capabilities = PlatformCapabilities.Ios,
+                statistics = com.zhousl.aether.data.SharedUsageStatisticsReport(cacheHitRate = cacheHitRate),
+            )
+        ).jsonObject
+
+        assertFalse("cacheHitRate" in snapshot(null)["statistics"]!!.jsonObject)
+        assertEquals("0.0", snapshot(0.0)["statistics"]!!.jsonObject["cacheHitRate"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun snapshotExportsCompleteStatisticsAndAlpineState() {
         val statistics = com.zhousl.aether.data.SharedUsageStatisticsReport(
             totalTokens = 100,

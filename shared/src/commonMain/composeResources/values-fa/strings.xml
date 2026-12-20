@@ -142,7 +142,7 @@
     <string name="chat_context_compacted">متن فشرده شده است</string>
     <string name="chat_compacting_context">بافت فشرده</string>
     <string name="chat_compact_thread_context">فضای این موضوع را فشرده کنید</string>
-    <string name="chat_compact_thread_context_percent">زمینه این رشته را فشرده کنید (%1$d%% پر است)</string>
+    <string name="chat_compact_thread_context_percent">زمینه این رشته را فشرده کنید (%1$s پر است)</string>
     <string name="chat_compact">فشرده</string>
     <string name="chat_additional_context">زمینه اضافی</string>
     <string name="chat_add_note">یک یادداشت اضافه کنید</string>
@@ -974,7 +974,7 @@
     <string name="chat_export_title">جلسه Aether</string>
     <string name="chat_aether_file">فایل Aether</string>
     <string name="chat_attach_file_failed">پیوست کردن فایل ممکن نیست.</string>
-    <string name="chat_context_percent">%1$d%% از زمینه پر شده</string>
+    <string name="chat_context_percent">%1$s از زمینه پر شده</string>
     <string name="settings_system_prompt">دستور سیستم</string>
     <string name="settings_system_prompt_description">دستورالعمل‌هایی که برای هر گفتگوی جدید اعمال می‌شوند.</string>
     <string name="statistics_messages">پیام‌ها</string>

@@ -171,6 +171,7 @@ import com.zhousl.aether.data.AgentWorkspaceMode
 import com.zhousl.aether.data.AutomaticModelPurpose
 import com.zhousl.aether.data.DisabledAuxiliaryModelKey
 import com.zhousl.aether.data.ChatUsageStatisticsSnapshot
+import com.zhousl.aether.data.PromptCacheTotals
 import com.zhousl.aether.data.AppLanguage
 import com.zhousl.aether.data.AppThemeMode
 import com.zhousl.aether.data.LlmProviderConfig
@@ -382,7 +383,7 @@ internal fun StatisticsSettingsPage(
                 )
                 HistoryPeakRow(
                     label = stringResource(R.string.statistics_cache_hit_rate),
-                    value = report.cacheHitRate?.let(::formatSettingsPercent)
+                    value = report.cacheHitRate?.let(::formatSharedPercent)
                         ?: stringResource(R.string.statistics_unavailable),
                 )
             }
@@ -780,6 +781,8 @@ internal fun buildUsageStatisticsReport(
     usageStatisticsSnapshots: List<ChatUsageStatisticsSnapshot>,
 ): UsageStatisticsReport {
     val stats = usageStatisticsSnapshots.map { it.statistics }
+    val cache = PromptCacheTotals()
+    stats.forEach { cache.add(it.inputTokens, it.cachedInputTokens, it.cacheWriteTokens) }
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
     val daily = (13 downTo 0).map { daysAgo ->
@@ -818,6 +821,7 @@ internal fun buildUsageStatisticsReport(
         reasoningTokens = stats.sumOf { it.reasoningTokens ?: 0L },
         cachedInputTokens = stats.sumOf { it.cachedInputTokens ?: 0L },
         cacheWriteTokens = stats.sumOf { it.cacheWriteTokens ?: 0L },
+        cacheHitRate = cache.hitRate,
         sessionCount = usageStatisticsSnapshots.map { it.sessionId }.distinct().size,
         turnCount = stats.size,
         dailyTokenUsage = daily,
@@ -837,9 +841,6 @@ internal fun formatSettingsTokenCount(tokens: Long): String = when {
 
 internal fun formatSettingsTokenRate(tokensPerSecond: Double): String =
     String.format(Locale.US, "%.1f tok/s", tokensPerSecond)
-
-internal fun formatSettingsPercent(rate: Double): String =
-    String.format(Locale.US, "%.1f%%", rate * 100.0)
 
 internal fun formatSettingsDuration(millis: Long): String =
     if (millis >= 1_000L) {
@@ -863,13 +864,8 @@ internal data class UsageStatisticsReport(
     val averageOutputTokensPerSecond: Double?,
     val averageFirstTokenLatencyMillis: Long?,
     val recentSpeedSamples: List<SpeedSample>,
-) {
-    val cacheHitRate: Double?
-        get() {
-            val promptTokens = inputTokens + cachedInputTokens + cacheWriteTokens
-            return if (promptTokens > 0L) cachedInputTokens.toDouble() / promptTokens else null
-        }
-}
+    val cacheHitRate: Double?,
+)
 
 internal data class DailyTokenUsage(
     val date: LocalDate,

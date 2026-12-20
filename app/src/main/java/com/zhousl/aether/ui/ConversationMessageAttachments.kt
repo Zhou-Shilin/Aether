@@ -1150,7 +1150,7 @@ internal fun MessageStatisticsPopup(
             )
             MessageStatisticRow(
                 label = stringResource(R.string.statistics_cache_hit_rate),
-                value = usageStatistics?.cacheHitRate?.let(::formatPercent)
+                value = usageStatistics?.cacheHitRate?.let(::formatSharedPercent)
                     ?: stringResource(R.string.statistics_unavailable),
             )
             MessageStatisticRow(
@@ -1271,9 +1271,6 @@ internal fun formatTokenCount(tokens: Long): String = when {
 
 internal fun formatTokenRate(tokensPerSecond: Double): String =
     String.format(Locale.US, "%.1f tok/s", tokensPerSecond)
-
-internal fun formatPercent(rate: Double): String =
-    String.format(Locale.US, "%.1f%%", rate * 100.0)
 
 internal fun formatLatency(millis: Long): String =
     if (millis >= 1_000L) {

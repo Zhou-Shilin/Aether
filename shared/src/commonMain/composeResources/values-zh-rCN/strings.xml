@@ -144,8 +144,8 @@
     <string name="chat_context_compacted">上下文已压缩</string>
     <string name="chat_compacting_context">正在压缩上下文</string>
     <string name="chat_compact_thread_context">压缩此对话上下文</string>
-    <string name="chat_compact_thread_context_percent">压缩此对话上下文（已满 %1$d%%）</string>
-    <string name="chat_context_percent">上下文已满 %1$d%%</string>
+    <string name="chat_compact_thread_context_percent">压缩此对话上下文（已满 %1$s）</string>
+    <string name="chat_context_percent">上下文已用 %1$s</string>
     <string name="chat_compact">压缩</string>
     <string name="chat_additional_context">补充上下文</string>
     <string name="chat_add_note">添加备注</string>
@@ -1164,5 +1164,5 @@
     <string name="file_manager_invalid_name">所选项目名称无效。</string>
     <string name="file_manager_unable_to_read">无法读取%1$s。</string>
     <string name="chat_stats_turns_steps">%1$d 轮 %2$d 步 · %3$s tok/s</string>
-    <string name="chat_stats_tokens_cache">%1$s tok · 缓存命中%2$s</string>
+    <string name="chat_stats_tokens_cache">%1$s tok · 缓存命中 %2$s</string>
 </resources>

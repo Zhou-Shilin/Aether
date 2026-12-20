@@ -568,6 +568,38 @@ class SharedConversationMessagesTest {
     }
 
     @Test
+    fun sessionStatsUseVisibleMessagesAndOnlyReportedUsage() {
+        val answer = SharedChatMessage(
+            text = "answer", fromUser = false,
+            tools = listOf(SharedChatToolInvocation("tool", "read", "Read file")),
+            usage = SharedPiUsage(
+                inputTokens = 10, cachedInputTokens = 7, cacheWriteTokens = 3,
+                outputTokens = 5, totalTokens = 25, outputDurationMillisAvailable = false,
+            ),
+            responseDurationMillis = 1_000,
+        )
+        val messages = listOf(
+            SharedChatMessage(text = "hello", fromUser = true),
+            answer,
+            answer.copy(displayKind = SharedMessageDisplayKind.CompactStatus),
+            answer.copy(displayKind = SharedMessageDisplayKind.HiddenContext),
+            SharedChatMessage(text = "estimate", fromUser = false, usage = SharedPiUsage(
+                inputTokens = 1_000, totalTokens = 1_000, totalTokensAvailable = false,
+                cachedInputTokensAvailable = false,
+            )),
+        )
+
+        val stats = buildSharedConversationSessionStats(messages)
+
+        assertEquals(1, stats.turns)
+        assertEquals(1, stats.steps)
+        assertEquals(5.0, stats.tokensPerSecond)
+        assertEquals(25L, stats.totalTokens)
+        assertEquals(0.35, stats.cacheHitRate)
+        assertEquals(1, stats.contextPercent)
+    }
+
+    @Test
     fun estimatedFileUsageIsCappedAndNegativeSizesDoNotSubtractTokens() {
         val usage = estimateSharedRequestTokenUsage(
             listOf(

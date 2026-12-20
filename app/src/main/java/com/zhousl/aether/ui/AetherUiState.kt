@@ -17,6 +17,7 @@ import com.zhousl.aether.data.ScheduledTask
 import com.zhousl.aether.data.SessionExecutionState
 import com.zhousl.aether.data.pi.PiCoreSetupState
 import com.zhousl.aether.data.pi.PiProviderAuthState
+import com.zhousl.aether.data.promptCacheHitRate
 import com.zhousl.aether.runtime.AlpineSetupProgress
 import com.zhousl.aether.runtime.LocalRuntimeSetupState
 import com.zhousl.aether.termux.TermuxSetupState
@@ -120,12 +121,7 @@ data class ChatUsageStatistics(
         }
 
     val cacheHitRate: Double?
-        get() {
-            val cached = cachedInputTokens ?: return null
-            val input = inputTokens ?: return null
-            val promptTokens = input + cached + (cacheWriteTokens ?: 0L)
-            return if (promptTokens > 0L) cached.toDouble() / promptTokens else null
-        }
+        get() = promptCacheHitRate(inputTokens, cachedInputTokens, cacheWriteTokens)
 
     val outputTokensPerSecond: Double?
         get() {

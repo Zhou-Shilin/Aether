@@ -5882,6 +5882,35 @@ private fun SharedSlashCommandSuggestionRow(
     }
 }
 
+private val SharedChatMessage.outputTokensPerSecond: Double?
+    get() {
+        val usage = usage?.takeIf { it.outputTokensAvailable && it.outputTokens > 0L } ?: return null
+        val duration = usage.outputDurationMillis.takeIf { usage.outputDurationMillisAvailable && it > 0L }
+            ?: responseDurationMillis.takeIf { it > 0L }
+            ?: return null
+        return usage.outputTokens * 1_000.0 / duration
+    }
+
+internal fun buildSharedConversationSessionStats(
+    messages: List<SharedChatMessage>,
+): ConversationSessionStats {
+    val stats = ConversationSessionStatsBuilder()
+    for (message in messages) {
+        if (message.displayKind != SharedMessageDisplayKind.Standard) continue
+        val usage = message.usage
+        stats.addMessage(
+            fromUser = message.fromUser,
+            toolCount = message.tools.size,
+            tokensPerSecond = message.outputTokensPerSecond,
+            totalTokens = usage?.takeIf { it.totalTokensAvailable }?.totalTokens,
+            inputTokens = usage?.takeIf { it.inputTokensAvailable }?.inputTokens,
+            cachedInputTokens = usage?.takeIf { it.cachedInputTokensAvailable }?.cachedInputTokens,
+            cacheWriteTokens = usage?.takeIf { it.cacheWriteTokensAvailable }?.cacheWriteTokens,
+        )
+    }
+    return stats.build(sharedCompactContextPercent(messages))
+}
+
 internal fun sharedCompactContextPercent(messages: List<SharedChatMessage>): Int? {
     val visible = messages.filter {
         it.displayKind != SharedMessageDisplayKind.HiddenContext &&
@@ -6251,28 +6280,18 @@ private fun SharedChatScreen(
         if (composerBodyHeightPx > 0) composerBodyHeightPx.toDp() else 112.dp
     }
     val imeBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
-    // Both walk the whole message list. `messages` is the session's
-    // SnapshotStateList, whose reference never changes, so a plain
-    // remember(messages) would freeze these values; derivedStateOf re-runs
-    // them only when the list contents change, not on every recomposition.
-    val sessionTotalTokens by remember(messages) {
-        derivedStateOf {
-            messages.mapNotNull { it.usage }
-                .sumOf { usage -> if (usage.totalTokensAvailable) usage.totalTokens else 0L }
-                .takeIf { it > 0L }
-        }
+    // The session's SnapshotStateList is mutated in place. Track its contents as well as its identity.
+    val sessionStats by remember(messages) {
+        derivedStateOf { buildSharedConversationSessionStats(messages) }
     }
-    val compactPercent by remember(messages) {
-        derivedStateOf { sharedCompactContextPercent(messages) }
-    }
-    val compactSuggestionText = compactPercent?.let { percent ->
+    val compactSuggestionText = sessionStats.contextPercent?.let { percent ->
         stringResource(
             if (useTabletLayout) {
                 Res.string.chat_compact_thread_context_percent
             } else {
                 Res.string.chat_context_percent
             },
-            percent,
+            "$percent%",
         )
     } ?: stringResource(Res.string.chat_compact_thread_context)
     val attachmentPreviewFailedMessage = stringResource(Res.string.attachment_preview_failed)
@@ -6649,19 +6668,10 @@ private fun SharedChatScreen(
                                         }
                                     }
                                     },
-                                    sessionTotalTokens = sessionTotalTokens,
+                                    sessionTotalTokens = sessionStats.totalTokens,
                                     metrics = SharedMessageMetrics(
                                         thoughtDurationMillis = message.thoughtDurationMillis.takeIf { it > 0 },
-                                        outputTokensPerSecond = message.usage
-                                            ?.takeIf { usage ->
-                                                usage.outputTokensAvailable && usage.outputTokens > 0
-                                            }
-                                            ?.let { usage ->
-                                                val duration = usage.outputDurationMillis
-                                                    .takeIf { usage.outputDurationMillisAvailable && it > 0L }
-                                                    ?: message.responseDurationMillis.takeIf { it > 0L }
-                                                duration?.let { usage.outputTokens * 1_000.0 / it }
-                                            },
+                                        outputTokensPerSecond = message.outputTokensPerSecond,
                                         firstTokenLatencyMillis = message.firstTokenLatencyMillis,
                                         tokenUsageSource = message.tokenUsageSource,
                                     ),
@@ -6712,6 +6722,7 @@ private fun SharedChatScreen(
                 )
                 SharedComposer(
                     sessionKey = composerSessionKey,
+                    sessionStats = sessionStats,
                     composerState = composerState,
                     onValueChange = onInputChanged,
                     onSend = { attachments ->
@@ -7206,6 +7217,7 @@ private fun sharedReasoningEffortLabel(effort: String): String = when (effort.tr
 @Composable
 private fun SharedComposer(
     sessionKey: String,
+    sessionStats: ConversationSessionStats,
     composerState: SharedSessionUiState,
     onValueChange: (String) -> Unit,
     onSend: (List<SharedChatAttachment>) -> Unit,
@@ -7742,6 +7754,7 @@ private fun SharedComposer(
                     }
                 }
             }
+            ConversationSessionStatsRow(sessionStats)
         }
     }
 }

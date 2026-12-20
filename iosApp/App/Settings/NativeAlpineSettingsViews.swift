@@ -250,7 +250,7 @@ struct NativeStatisticsView: View {
         guard let value = (model.statistics[key] as? NSNumber)?.doubleValue else {
             return model.text("Unavailable", "暂无")
         }
-        return String(format: "%.1f%%", value * 100)
+        return ConversationSessionStatsKt.formatSharedPercent(rate: value)
     }
 
     private func formatTokens(_ value: Int64) -> String {

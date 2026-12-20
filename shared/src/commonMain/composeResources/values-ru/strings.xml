@@ -284,9 +284,9 @@
 
     <string name="chat_compact_thread_context">Сжать контекст этого диалога</string>
 
-    <string name="chat_compact_thread_context_percent">Сжать контекст этого диалога (заполнено на %1$d%%)</string>
+    <string name="chat_compact_thread_context_percent">Сжать контекст этого диалога (заполнено на %1$s)</string>
 
-    <string name="chat_context_percent">Контекст заполнен на %1$d%%</string>
+    <string name="chat_context_percent">Контекст заполнен на %1$s</string>
 
     <string name="chat_compact">Сжать</string>
 

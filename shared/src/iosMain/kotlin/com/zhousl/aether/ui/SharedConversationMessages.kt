@@ -3773,17 +3773,6 @@ internal fun formatSharedThoughtDuration(durationMillis: Long): String {
     }.joinToString(" ")
 }
 
-internal fun formatSharedPercent(rate: Double): String =
-    "${formatSharedDecimal(rate * 100.0)}%"
-
-internal fun formatSharedDecimal(value: Double): String {
-    if (!value.isFinite()) return "-"
-    val tenths = (value.coerceAtLeast(0.0) * 10.0).roundToLong()
-    val whole = tenths / 10L
-    val decimal = tenths % 10L
-    return "$whole.$decimal"
-}
-
 private fun formatSharedOneDecimal(value: Long, divisor: Long): String {
     val tenths = (value.toDouble() / divisor.toDouble() * 10.0).roundToLong()
     return "${tenths / 10L}.${tenths % 10L}"

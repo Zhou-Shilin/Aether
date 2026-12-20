@@ -413,15 +413,11 @@ fun ConversationScreen(
         }
     }
     val compactSuggestion = remember(messages) { compactCommandSuggestion(messages) }
-    val sessionTotalTokens = remember(messages) {
-        messages.sumOf { message -> message.usageStatistics?.totalTokens ?: 0L }
-            .takeIf { it > 0L }
-    }
-    val sessionStats = remember(messages, compactSuggestion.percent) {
+        val sessionStats = remember(messages, compactSuggestion.percent) {
         buildConversationSessionStats(messages, compactSuggestion.percent)
     }
     val compactSuggestionText = compactSuggestion.percent?.let { percent ->
-        stringResource(R.string.chat_compact_thread_context_percent, percent)
+        stringResource(R.string.chat_compact_thread_context_percent, "$percent%")
     } ?: stringResource(R.string.chat_compact_thread_context)
     val lastVisibleMessageAuthor = remember(messages) {
         messages.lastOrNull { message ->
@@ -650,7 +646,7 @@ fun ConversationScreen(
                                     onRedo = { onRedoAgentMessage(message.id) },
                                     onRetry = { onRetryUserMessage(message.id) },
                                     onSwitchBranch = { delta -> onSwitchUserMessageBranch(message.id, delta) },
-                                    sessionTotalTokens = sessionTotalTokens,
+                                    sessionTotalTokens = sessionStats.totalTokens,
                                 )
                             }
 
@@ -673,7 +669,7 @@ fun ConversationScreen(
                                     },
                                     onRedo = { onRedoAgentMessage(lastMessage.id) },
                                     onDelete = { onDeleteMessage(lastMessage.id) },
-                                    sessionTotalTokens = sessionTotalTokens,
+                                    sessionTotalTokens = sessionStats.totalTokens,
                                 )
                             }
 
