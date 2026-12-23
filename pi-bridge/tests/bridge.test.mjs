@@ -1201,21 +1201,23 @@ async function createOpenAIResponsesServer() {
   };
 }
 
-function openAIFetchRedirectEnvironment(targetBaseUrl) {
+function fetchRedirectEnvironment(targetBaseUrl, hostnames) {
   const preloadSource = `
-const targetOrigin = process.env.AETHER_TEST_OPENAI_REDIRECT_ORIGIN;
-if (!targetOrigin) throw new Error("AETHER_TEST_OPENAI_REDIRECT_ORIGIN is required.");
+const targetOrigin = process.env.AETHER_TEST_REDIRECT_ORIGIN;
+if (!targetOrigin) throw new Error("AETHER_TEST_REDIRECT_ORIGIN is required.");
+const hostnames = new Set(process.env.AETHER_TEST_REDIRECT_HOSTNAMES.split(","));
 const originalFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const rawUrl = typeof input === "string" || input instanceof URL ? String(input) : input.url;
   const url = new URL(rawUrl);
-  if (url.hostname !== "api.openai.com") return originalFetch(input, init);
+  if (!hostnames.has(url.hostname)) return originalFetch(input, init);
   return originalFetch(new URL(url.pathname + url.search, targetOrigin), init);
 };
 `;
   const preloadSpecifier = `data:text/javascript,${encodeURIComponent(preloadSource)}`;
   return {
-    AETHER_TEST_OPENAI_REDIRECT_ORIGIN: new URL(targetBaseUrl).origin,
+    AETHER_TEST_REDIRECT_ORIGIN: new URL(targetBaseUrl).origin,
+    AETHER_TEST_REDIRECT_HOSTNAMES: hostnames.join(","),
     NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${preloadSpecifier}`.trim(),
   };
 }
@@ -2850,6 +2852,62 @@ test("accepts arbitrary manual model IDs for a built-in provider", async (t) => 
   assert.equal(receivedRequest.body.service_tier, "ultrafast");
 });
 
+test("routes built-in models on a default base URL to the matching provider endpoint", async (t) => {
+  const requestedPaths = [];
+  const server = createServer((request, response) => {
+    requestedPaths.push(request.url);
+    request.resume();
+    request.on("end", () => {
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: "expected test failure" } }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+
+  const client = new BridgeClient(
+    fetchRedirectEnvironment(`http://127.0.0.1:${address.port}`, ["openrouter.ai", "api.fireworks.ai"]),
+  );
+  t.after(() => client.close());
+
+  const cases = [
+    // Not in Pi's catalog yet, as with a model picked from the live model list.
+    ["openrouter", "https://openrouter.ai/api/v1", "vendor/unreleased-model", "/api/v1/chat/completions"],
+    // Catalog models whose endpoint differs from the provider's default base URL.
+    ["openrouter", "https://openrouter.ai/api/v1/", "anthropic/claude-sonnet-5", "/api/v1/messages"],
+    [
+      "fireworks",
+      "https://api.fireworks.ai/inference",
+      "accounts/fireworks/models/glm-5p3",
+      "/inference/v1/chat/completions",
+    ],
+  ];
+  for (const [index, [providerId, baseUrl, modelId]] of cases.entries()) {
+    await client.request(`default-base-url-${index}`, "complete_once", {
+      model_config: {
+        provider_type: "builtin",
+        provider_config_id: `default-base-url-${providerId}`,
+        pi_provider_id: providerId,
+        pi_api: "builtin",
+        model_id: modelId,
+        base_url: baseUrl,
+        api_key: "secret-key",
+        max_retries: 0,
+      },
+      system_prompt: "Reply briefly.",
+      messages: [userMessage("hello")],
+      stream: false,
+    });
+  }
+
+  assert.deepEqual(
+    requestedPaths.map((path) => path.split("?")[0]),
+    cases.map((testCase) => testCase[3]),
+  );
+});
+
 test("omits explicit cache mode for custom OpenAI Responses endpoints", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "aether-custom-responses-"));
   const api = await createOpenAIResponsesServer();
@@ -2891,7 +2949,7 @@ test("preserves explicit cache mode for the official OpenAI Responses endpoint",
   const client = new BridgeClient({
     HOME: home,
     USERPROFILE: home,
-    ...openAIFetchRedirectEnvironment(api.baseUrl),
+    ...fetchRedirectEnvironment(api.baseUrl, ["api.openai.com"]),
   });
   t.after(async () => {
     await client.close();

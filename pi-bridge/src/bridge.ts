@@ -98,7 +98,7 @@ import { BridgeCredentialStore, clearSharedCredential, replaceSharedCredential }
 import {
   asBoolean, asNumber, asObject, asString, authContextFor, builtinProviderById,
   credentialForConfig, isCustomResponsesEndpoint, normalizeHeaders, normalizeModelConfig,
-  providerServingModel, applyModelsDevMetadata, withExplicitThinkingLevelMap,
+  providerServingModel, applyModelsDevMetadata, withExplicitThinkingLevelMap, normalizeBaseUrlForComparison,
   type JsonObject, type ModelConfig,
 } from "./model-config.js";
 
@@ -712,7 +712,11 @@ function buildModels(config: ModelConfig): {
     if (!provider) throw new Error(`Unknown built-in Pi provider: ${config.pi_provider_id}`);
     const providerModels = provider.getModels();
     const builtinModel = providerModels.find((candidate) => candidate.id === config.model_id);
-    const modelTemplate = builtinModel ?? providerModels[0];
+    // Some providers mix protocols (OpenRouter, Fireworks), so a model that is not
+    // in the catalog borrows from one served at the provider's own base URL.
+    const modelTemplate = builtinModel ??
+      providerModels.find((candidate) => candidate.baseUrl === provider.baseUrl) ??
+      providerModels[0];
     if (!modelTemplate) {
       throw new Error(`Built-in Pi provider ${config.pi_provider_id} has no protocol template.`);
     }
@@ -730,6 +734,10 @@ function buildModels(config: ModelConfig): {
           },
         }
       : {};
+    // The host always sends a base URL. When it is only the provider default, a
+    // catalog model served from a different URL (another protocol) must keep its own.
+    const keepsCatalogBaseUrl = modelTemplate.baseUrl !== provider.baseUrl &&
+      normalizeBaseUrlForComparison(config.base_url) === normalizeBaseUrlForComparison(provider.baseUrl);
     const credentialStore = new BridgeCredentialStore(
       provider.id,
       config.provider_config_id,
@@ -763,7 +771,7 @@ function buildModels(config: ModelConfig): {
             },
           }),
       ...customBaseUrlModelOverrides,
-      ...(config.base_url ? { baseUrl: config.base_url } : {}),
+      ...(config.base_url && !keepsCatalogBaseUrl ? { baseUrl: config.base_url } : {}),
       headers: {
         ...modelTemplate.headers,
         ...config.custom_headers,
