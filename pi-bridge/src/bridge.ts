@@ -106,9 +106,9 @@ reserveProtocolStdout();
 registerBunOAuthFlows();
 
 const BRIDGE_VERSION = "2.0.0-alpha.0";
-const PI_AI_VERSION = "1.8.0";
-const PI_AGENT_CORE_VERSION = "1.8.0";
-const PI_CODING_AGENT_VERSION = "1.8.0";
+const PI_AI_VERSION = "1.11.0";
+const PI_AGENT_CORE_VERSION = "1.11.0";
+const PI_CODING_AGENT_VERSION = "1.11.0";
 const DEFAULT_AGENT_RETRY_MAX_RETRIES = 5;
 const RUNTIME_OPERATION_CHUNK_BYTES = 64 * 1024;
 const DEVELOPER_ROLE_ERROR_BODY_MAX_CHARS = 16 * 1024;
@@ -870,16 +870,16 @@ function providerCatalogPayload(): JsonObject {
     providers: getBuiltinProviders().flatMap((providerId) => {
       const provider = builtinProviderById.get(providerId);
       const models = getBuiltinModels(providerId);
-      if (models.length === 0) return [];
+      if (!provider || models.length === 0) return [];
       return [{
         id: providerId,
-        name: provider?.name ?? providerId,
-        base_url: provider?.baseUrl ?? "",
+        name: provider.name,
+        base_url: provider.baseUrl ?? "",
         auth: {
-          api_key: provider?.auth.apiKey?.name ?? "",
-          api_key_login: Boolean(provider?.auth.apiKey?.login),
-          oauth: provider?.auth.oauth?.name ?? "",
-          ambient: Boolean(provider?.auth.apiKey && !provider.auth.apiKey.login),
+          api_key: provider.auth.apiKey?.name ?? "",
+          api_key_login: Boolean(provider.auth.apiKey?.login),
+          oauth: provider.auth.oauth?.name ?? "",
+          ambient: Boolean(provider.auth.apiKey && !provider.auth.apiKey.login),
         },
         models: models.map((model) => ({
           id: model.id,
@@ -2397,6 +2397,7 @@ async function closeNativeAgentSession(sessionId: string): Promise<boolean> {
   }
   await state.session.abort().catch(() => undefined);
   state.session.dispose();
+  await state.modelRuntime.dispose().catch(() => undefined);
   return true;
 }
 
