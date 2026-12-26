@@ -90,7 +90,7 @@ export function asBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
-function normalizeBaseUrlForComparison(value: string | undefined): string {
+export function normalizeBaseUrlForComparison(value: string | undefined): string {
   const trimmed = (value ?? "").trim();
   if (!trimmed) return "";
   try {
