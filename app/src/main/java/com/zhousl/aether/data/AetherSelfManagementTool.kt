@@ -328,6 +328,17 @@ class AetherSelfManagementTool(
                 } else {
                     current.themeMode
                 },
+                showChatSessionStats = if (
+                    patch.hasAny("show_chat_session_stats", "showChatSessionStats")
+                ) {
+                    patch.optBooleanAny(
+                        "show_chat_session_stats",
+                        "showChatSessionStats",
+                        current.showChatSessionStats,
+                    )
+                } else {
+                    current.showChatSessionStats
+                },
             )
 
             "reliability" -> current.copy(
@@ -788,6 +799,7 @@ class AetherSelfManagementTool(
         JSONObject()
             .put("language", settings.language.storageValue)
             .put("theme_mode", settings.themeMode.storageValue)
+            .put("show_chat_session_stats", settings.showChatSessionStats)
 
     private fun reliabilitySettingsJson(settings: AppSettings): JSONObject =
         JSONObject()

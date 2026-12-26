@@ -206,6 +206,8 @@
     <string name="settings_system_theme_subtitle">跟随系统浅色或深色外观。</string>
     <string name="settings_light_theme_subtitle">保持当前明亮外观。</string>
     <string name="settings_dark_theme_subtitle">在整个应用中使用深色界面。</string>
+    <string name="settings_chat_session_stats">显示聊天底部数据</string>
+    <string name="settings_chat_session_stats_description">在输入框下方显示轮次、token、缓存命中率和上下文占用。关闭后不影响消息下方的统计按钮。</string>
     <string name="settings_system_prompt">系统提示词</string>
     <string name="settings_system_prompt_description">应用于每个新对话的指令。</string>
     <string name="settings_workspace_mode">工作区模式</string>

@@ -286,6 +286,7 @@ internal fun ConversationComposerOverlay(
     modifier: Modifier = Modifier,
     conversationStateKey: String,
     sessionStats: ConversationSessionStats,
+    showSessionStats: Boolean = true,
     onBodyHeightChanged: (Int) -> Unit,
     value: String,
     attachments: List<ChatAttachment>,
@@ -395,7 +396,9 @@ internal fun ConversationComposerOverlay(
                         onSteerFollowUp = onSteerFollowUp,
                     )
                 }
-                ConversationSessionStatsRow(sessionStats)
+                if (showSessionStats) {
+                    ConversationSessionStatsRow(sessionStats)
+                }
             }
         }
     }

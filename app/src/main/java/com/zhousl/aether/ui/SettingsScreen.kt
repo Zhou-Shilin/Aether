@@ -443,6 +443,7 @@ fun SettingsScreen(
     onCancelVirtualDisplayAuthorization: () -> Unit,
     language: AppLanguage,
     themeMode: AppThemeMode,
+    showChatSessionStats: Boolean = true,
     defaultChatModelKey: String,
     defaultTitleModelKey: String,
     defaultSummarizingModelKey: String,
@@ -492,6 +493,7 @@ fun SettingsScreen(
     onSaveAgentModeAuthorization: (Boolean, AgentModeAuthorizationMethod) -> Unit,
     onUpdateLanguage: (AppLanguage) -> Unit,
     onUpdateThemeMode: (AppThemeMode) -> Unit,
+    onUpdateShowChatSessionStats: (Boolean) -> Unit = {},
     onUpsertProviderConfig: (LlmProviderConfig) -> Unit,
     onRemoveProviderConfig: (String) -> Unit,
     onSetProviderEnabled: (String, Boolean) -> Unit,
@@ -586,6 +588,9 @@ fun SettingsScreen(
     var themeModeValue by rememberSaveable {
         mutableStateOf(themeMode)
     }
+    var showChatSessionStatsValue by rememberSaveable {
+        mutableStateOf(showChatSessionStats)
+    }
     LaunchedEffect(
         autoCleanOldCommandHistory,
         oldCommandHistoryRetentionHours,
@@ -598,6 +603,9 @@ fun SettingsScreen(
     }
     LaunchedEffect(themeMode) {
         themeModeValue = themeMode
+    }
+    LaunchedEffect(showChatSessionStats) {
+        showChatSessionStatsValue = showChatSessionStats
     }
     var defaultChatModelKeyValue by rememberSaveable { mutableStateOf(defaultChatModelKey) }
     var defaultTitleModelKeyValue by rememberSaveable { mutableStateOf(defaultTitleModelKey) }
@@ -785,6 +793,12 @@ fun SettingsScreen(
                 onThemeModeSelected = {
                     themeModeValue = it
                     onUpdateThemeMode(it)
+                    persistSettings()
+                },
+                showChatSessionStats = showChatSessionStatsValue,
+                onShowChatSessionStatsChanged = {
+                    showChatSessionStatsValue = it
+                    onUpdateShowChatSessionStats(it)
                     persistSettings()
                 },
                 onBack = { currentPage = SettingsPage.Hub.name },

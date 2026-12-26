@@ -29,6 +29,7 @@ class AetherSettingsStoreTest {
             developerRoleUnsupported = true,
             language = AppLanguage.SimplifiedChinese,
             themeMode = AppThemeMode.Dark,
+            showChatSessionStats = false,
             systemPrompt = "Keep these instructions",
             reasoningEffort = "high",
             llmInactivityReconnectTimeoutSeconds = 240,

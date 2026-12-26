@@ -266,6 +266,7 @@ class SharedAppDataArchiveTest {
         assertEquals(emptyList(), decoded.sessions)
         assertEquals(emptyList(), decoded.skillBundles)
         assertEquals(AppThemeMode.System, decoded.settings.themeMode)
+        assertTrue(decoded.settings.showChatSessionStats)
     }
 
     @Test
@@ -281,6 +282,7 @@ class SharedAppDataArchiveTest {
                 "modelId": "kept-model",
                 "language": "zh-CN",
                 "themeMode": "dark",
+                "showChatSessionStats": false,
                 "privacyPolicyAccepted": true,
                 "llmInactivityReconnectTimeoutSeconds": {"invalid":true},
                 "oldCommandHistoryRetentionHours": 999,
@@ -308,6 +310,7 @@ class SharedAppDataArchiveTest {
         assertEquals("kept-model", settings.modelId)
         assertEquals(AppLanguage.SimplifiedChinese, settings.language)
         assertEquals(AppThemeMode.Dark, settings.themeMode)
+        assertEquals(false, settings.showChatSessionStats)
         assertTrue(settings.privacyPolicyAccepted)
         assertEquals(AppSettings().llmInactivityReconnectTimeoutSeconds, settings.llmInactivityReconnectTimeoutSeconds)
         assertEquals(168, settings.oldCommandHistoryRetentionHours)

@@ -241,6 +241,7 @@ class SettingsRepository(
             ),
             language = AppLanguage.fromStorage(preferences[LANGUAGE]),
             themeMode = AppThemeMode.fromStorage(preferences[THEME_MODE]),
+            showChatSessionStats = preferences[SHOW_CHAT_SESSION_STATS] ?: defaults.showChatSessionStats,
             defaultChatModelKey = preferences[DEFAULT_CHAT_MODEL_KEY].orEmpty(),
             defaultTitleModelKey = preferences[DEFAULT_TITLE_MODEL_KEY].orEmpty(),
             defaultSummarizingModelKey = preferences[DEFAULT_SUMMARIZING_MODEL_KEY].orEmpty(),
@@ -549,6 +550,7 @@ class SettingsRepository(
             it[AGENT_MODE_AUTHORIZATION_METHOD] = settings.agentModeAuthorizationMethod.storageValue
             it[LANGUAGE] = settings.language.storageValue
             it[THEME_MODE] = settings.themeMode.storageValue
+            it[SHOW_CHAT_SESSION_STATS] = settings.showChatSessionStats
             it[DEFAULT_CHAT_MODEL_KEY] = settings.defaultChatModelKey
             it[DEFAULT_TITLE_MODEL_KEY] = settings.defaultTitleModelKey
             it[DEFAULT_SUMMARIZING_MODEL_KEY] = settings.defaultSummarizingModelKey
@@ -592,6 +594,10 @@ class SettingsRepository(
         context.dataStore.edit { it[THEME_MODE] = themeMode.storageValue }
     }
 
+    suspend fun updateShowChatSessionStats(show: Boolean) {
+        context.dataStore.edit { it[SHOW_CHAT_SESSION_STATS] = show }
+    }
+
     suspend fun updateUserSettings(settings: AppSettings) {
         context.dataStore.edit {
             it[SYSTEM_PROMPT] = settings.systemPrompt
@@ -610,6 +616,7 @@ class SettingsRepository(
                 serializeTermuxEnvironmentVariables(settings.termuxEnvironmentVariables)
             it[LANGUAGE] = settings.language.storageValue
             it[THEME_MODE] = settings.themeMode.storageValue
+            it[SHOW_CHAT_SESSION_STATS] = settings.showChatSessionStats
         }
     }
 
@@ -771,6 +778,7 @@ class SettingsRepository(
             stringPreferencesKey("agent_mode_authorization_method")
         val LANGUAGE = stringPreferencesKey("language")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val SHOW_CHAT_SESSION_STATS = booleanPreferencesKey("show_chat_session_stats")
         val DEFAULT_CHAT_MODEL_KEY = stringPreferencesKey("default_chat_model_key")
         val DEFAULT_TITLE_MODEL_KEY = stringPreferencesKey("default_title_model_key")
         val DEFAULT_SUMMARIZING_MODEL_KEY = stringPreferencesKey("default_summarizing_model_key")

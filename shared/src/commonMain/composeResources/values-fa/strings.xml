@@ -204,6 +204,8 @@
     <string name="settings_system_theme_subtitle">ظاهر روشن یا تیره سیستم را دنبال کنید.</string>
     <string name="settings_light_theme_subtitle">ظاهر روشن فعلی را حفظ کنید.</string>
     <string name="settings_dark_theme_subtitle">از یک رابط تاریک تر در سراسر برنامه استفاده کنید.</string>
+    <string name="settings_chat_session_stats">نمایش آمار پایین گفتگو</string>
+    <string name="settings_chat_session_stats_description">نمایش نوبت‌ها، توکن‌ها، نرخ برخورد کش و مصرف زمینه زیر کادر ورودی. دکمه آمار زیر هر پیام همچنان در دسترس می‌ماند.</string>
     <string name="settings_workspace_mode">حالت فضای کاری</string>
     <string name="settings_workspace_mode_description">انتخاب کنید که هر جلسه فضای کاری خود را داشته باشد یا هرکسی یک فضای کاری را به اشتراک بگذارد.</string>
     <string name="settings_environment_variables">متغیرهای محیطی</string>

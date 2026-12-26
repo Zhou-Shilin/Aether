@@ -214,6 +214,7 @@ data class AppSettings(
     val agentModeDisplayOrientation: AgentModeDisplayOrientation = AgentModeDisplayOrientation.Device,
     val language: AppLanguage = defaultAppLanguage(),
     val themeMode: AppThemeMode = AppThemeMode.System,
+    val showChatSessionStats: Boolean = true,
     val defaultChatModelKey: String = "",
     val defaultTitleModelKey: String = "",
     val defaultSummarizingModelKey: String = "",

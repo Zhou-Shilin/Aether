@@ -408,6 +408,10 @@
 
     <string name="settings_dark_theme_subtitle">Использовать темный интерфейс в приложении.</string>
 
+    <string name="settings_chat_session_stats">Показывать статистику внизу чата</string>
+
+    <string name="settings_chat_session_stats_description">Показывать шаги, токены, долю попаданий в кэш и заполнение контекста под полем ввода. Кнопка статистики под сообщениями сохранится.</string>
+
     <string name="settings_system_prompt">Системный промпт</string>
 
     <string name="settings_system_prompt_description">Инструкции, применяемые к каждому новому диалогу.</string>

@@ -360,6 +360,7 @@ private fun AppSettings.toAndroidAppSettingsJson(): JsonObject = buildJsonObject
     put("agentModeAuthorizationMethod", agentModeAuthorizationMethod.storageValue)
     put("language", language.storageValue)
     put("themeMode", themeMode.storageValue)
+    put("showChatSessionStats", showChatSessionStats)
     put("defaultChatModelKey", defaultChatModelKey)
     put("defaultTitleModelKey", defaultTitleModelKey)
     put("defaultSummarizingModelKey", defaultSummarizingModelKey)
@@ -468,6 +469,10 @@ private fun parseAndroidAppSettings(value: JsonObject): AppSettings {
         ),
         language = AppLanguage.fromStorage(value.stringValue("language"), defaults.language),
         themeMode = AppThemeMode.fromStorage(value.stringValue("themeMode")),
+        showChatSessionStats = value.booleanValueOrDefault(
+            "showChatSessionStats",
+            defaults.showChatSessionStats,
+        ),
         defaultChatModelKey = value.stringValueOrDefault(
             "defaultChatModelKey",
             defaults.defaultChatModelKey,

@@ -1079,6 +1079,7 @@ private fun AetherAppContent(
                     termuxSetupState = effectiveTermuxSetupState,
                     showStarterPromptHint = uiState.showStarterPromptHint,
                     showTermuxSetupNotice = false,
+                    showSessionStats = uiState.settings.showChatSessionStats,
                     onInputChanged = viewModel::updateDraftInput,
                     onModelSelected = viewModel::setCurrentChatModelSelectionAndResolveThinkingLevels,
                     onModelSelectorOpened = viewModel::refreshCurrentChatThinkingLevels,
@@ -1186,6 +1187,7 @@ private fun AetherAppContent(
                     onCancelVirtualDisplayAuthorization = viewModel::cancelVirtualDisplayAuthorization,
                     language = language,
                     themeMode = uiState.settings.themeMode,
+                    showChatSessionStats = uiState.settings.showChatSessionStats,
                     defaultChatModelKey = uiState.settings.defaultChatModelKey,
                     defaultTitleModelKey = uiState.settings.defaultTitleModelKey,
                     defaultSummarizingModelKey = uiState.settings.defaultSummarizingModelKey,
@@ -1229,6 +1231,7 @@ private fun AetherAppContent(
                         AetherLocaleManager.apply(language)
                     },
                     onUpdateThemeMode = viewModel::updateAppThemeMode,
+                    onUpdateShowChatSessionStats = viewModel::updateShowChatSessionStats,
                     onUpsertProviderConfig = viewModel::upsertProviderConfig,
                     onRemoveProviderConfig = viewModel::removeProviderConfig,
                     onSetProviderEnabled = viewModel::setProviderEnabled,

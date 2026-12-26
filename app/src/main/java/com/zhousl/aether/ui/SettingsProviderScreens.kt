@@ -298,6 +298,8 @@ internal fun GeneralSettingsPageV2(
     onLanguageSelected: (AppLanguage) -> Unit,
     selectedThemeMode: AppThemeMode,
     onThemeModeSelected: (AppThemeMode) -> Unit,
+    showChatSessionStats: Boolean = true,
+    onShowChatSessionStatsChanged: (Boolean) -> Unit = {},
     onBack: () -> Unit,
 ) {
     SubPageScaffold(title = stringResource(R.string.settings_general), onBack = onBack) {
@@ -335,6 +337,20 @@ internal fun GeneralSettingsPageV2(
                     )
                 },
             )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        SettingsCardGroup {
+            Column(modifier = Modifier.padding(16.dp)) {
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_chat_session_stats),
+                    subtitle = stringResource(R.string.settings_chat_session_stats_description),
+                    checked = showChatSessionStats,
+                    verticalAlignment = Alignment.CenterVertically,
+                    onCheckedChange = onShowChatSessionStatsChanged,
+                )
+            }
         }
     }
 }

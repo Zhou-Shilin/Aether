@@ -78,6 +78,7 @@ class AppSettingsSerializationTest {
             alpineEnvironmentVariables = listOf(AlpineEnvironmentVariable("A", "B")),
             language = AppLanguage.SimplifiedChinese,
             themeMode = AppThemeMode.Dark,
+            showChatSessionStats = false,
             defaultChatModelKey = "provider/chat-model",
             defaultTitleModelKey = "provider/title-model",
             defaultNamingModelKey = "provider/naming-model",
@@ -97,6 +98,7 @@ class AppSettingsSerializationTest {
         val parsed = parseAppSettings("""{"themeMode":"Dark","futureValue":42}""")
 
         assertEquals(AppThemeMode.Dark, parsed.themeMode)
+        assertEquals(true, parsed.showChatSessionStats)
         assertEquals(DefaultReasoningEffort, parsed.reasoningEffort)
     }
 

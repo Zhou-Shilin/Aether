@@ -268,3 +268,6 @@
 "Earlier output was trimmed." = "Часть предыдущего вывода скрыта.";
 "Execution interrupted" = "Выполнение прервано";
 "Read only" = "Только чтение";
+"Chat" = "Чат";
+"Show bottom session stats" = "Показывать статистику внизу чата";
+"Show turns, tokens, cache hit rate, and context usage below the composer. Per-message statistics remain available." = "Показывать шаги, токены, долю попаданий в кэш и заполнение контекста под полем ввода. Кнопка статистики под сообщениями сохранится.";

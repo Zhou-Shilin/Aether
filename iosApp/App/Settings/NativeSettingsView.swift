@@ -332,6 +332,19 @@ private struct NativeGeneralSettingsView: View {
             } footer: {
                 Text(model.text("Use the system appearance or choose a fixed theme.", "跟随系统外观，或选择固定主题。"))
             }
+            Section {
+                Toggle(
+                    model.text("Show bottom session stats", "显示聊天底部数据"),
+                    isOn: showChatSessionStatsBinding
+                )
+            } header: {
+                Text(model.text("Chat", "聊天"))
+            } footer: {
+                Text(model.text(
+                    "Show turns, tokens, cache hit rate, and context usage below the composer. Per-message statistics remain available.",
+                    "在输入框下方显示轮次、token、缓存命中率和上下文占用。关闭后不影响消息下方的统计按钮。"
+                ))
+            }
         }
         .navigationTitle(model.text("General Settings", "通用设置"))
         .navigationBarTitleDisplayMode(.inline)
@@ -343,6 +356,13 @@ private struct NativeGeneralSettingsView: View {
 
     private var themeBinding: Binding<String> {
         Binding(get: { model.themeMode }, set: { model.patch(["themeMode": $0]) })
+    }
+
+    private var showChatSessionStatsBinding: Binding<Bool> {
+        Binding(
+            get: { model.settingBool("showChatSessionStats", fallback: true) },
+            set: { model.patch(["showChatSessionStats": $0]) }
+        )
     }
 
     private var languageLabel: String {

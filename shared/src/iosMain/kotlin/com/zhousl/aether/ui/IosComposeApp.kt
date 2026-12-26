@@ -4109,6 +4109,7 @@ fun IosComposeApp(
                     },
                     editingMessageId = currentSession.editingMessageId,
                     showStarterPromptHint = showStarterPromptHint,
+                    showSessionStats = sharedAppSettings.showChatSessionStats,
                     onDismissStarterPromptHint = { showStarterPromptHint = false },
                     onCancelEdit = {
                         currentSession.editingMessageId = ""
@@ -5982,6 +5983,7 @@ private fun SharedChatScreen(
     onReasoningSelected: (String) -> Unit,
     editingMessageId: String,
     showStarterPromptHint: Boolean,
+    showSessionStats: Boolean = true,
     onDismissStarterPromptHint: () -> Unit,
     onCancelEdit: () -> Unit,
     onInputChanged: (String) -> Unit,
@@ -6723,6 +6725,7 @@ private fun SharedChatScreen(
                 SharedComposer(
                     sessionKey = composerSessionKey,
                     sessionStats = sessionStats,
+                    showSessionStats = showSessionStats,
                     composerState = composerState,
                     onValueChange = onInputChanged,
                     onSend = { attachments ->
@@ -7218,6 +7221,7 @@ private fun sharedReasoningEffortLabel(effort: String): String = when (effort.tr
 private fun SharedComposer(
     sessionKey: String,
     sessionStats: ConversationSessionStats,
+    showSessionStats: Boolean = true,
     composerState: SharedSessionUiState,
     onValueChange: (String) -> Unit,
     onSend: (List<SharedChatAttachment>) -> Unit,
@@ -7754,7 +7758,9 @@ private fun SharedComposer(
                     }
                 }
             }
-            ConversationSessionStatsRow(sessionStats)
+            if (showSessionStats) {
+                ConversationSessionStatsRow(sessionStats)
+            }
         }
     }
 }
@@ -9496,6 +9502,8 @@ internal fun AppSettings.withNativeSettingsPatch(patch: JsonObject): AppSettings
         ?.let(com.zhousl.aether.data.AppLanguage::fromStorage) ?: language,
     themeMode = patch.nativeStringOrNull("themeMode")
         ?.let(com.zhousl.aether.data.AppThemeMode::fromStorage) ?: themeMode,
+    showChatSessionStats = patch.nativeBoolean("showChatSessionStats")
+        ?: showChatSessionStats,
     systemPrompt = patch.nativeStringOrNull("systemPrompt") ?: systemPrompt,
     llmInactivityReconnectTimeoutSeconds = patch.nativeInt("llmInactivityReconnectTimeoutSeconds")
         ?.let(::normalizeLlmInactivityReconnectTimeoutSeconds)

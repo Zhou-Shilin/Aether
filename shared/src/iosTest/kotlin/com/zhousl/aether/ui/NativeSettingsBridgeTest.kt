@@ -50,6 +50,7 @@ class NativeSettingsBridgeTest {
                 settings = AppSettings(
                     language = AppLanguage.SimplifiedChinese,
                     themeMode = AppThemeMode.Dark,
+                    showChatSessionStats = false,
                 ),
                 providerConfigs = emptyList(),
                 installedSkills = emptyList(),
@@ -107,6 +108,7 @@ class NativeSettingsBridgeTest {
 
         assertEquals("zh-CN", snapshot["settings"]!!.jsonObject["language"]!!.jsonPrimitive.content)
         assertEquals("dark", snapshot["settings"]!!.jsonObject["themeMode"]!!.jsonPrimitive.content)
+        assertEquals("false", snapshot["settings"]!!.jsonObject["showChatSessionStats"]!!.jsonPrimitive.content)
         assertEquals("demo:settings", snapshot["extensionSettings"]!!.jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content)
         val hiddenCategory = snapshot["extensionSettings"]!!.jsonArray.single().jsonObject["categories"]!!
             .jsonArray.single().jsonObject
@@ -128,6 +130,7 @@ class NativeSettingsBridgeTest {
                 mapOf(
                     "language" to JsonPrimitive("fa"),
                     "themeMode" to JsonPrimitive("light"),
+                    "showChatSessionStats" to JsonPrimitive(false),
                     "llmInactivityReconnectTimeoutSeconds" to JsonPrimitive(1),
                     "keepTasksRunningInBackground" to JsonPrimitive(false),
                     "defaultChatModelKey" to JsonPrimitive("provider:model"),
@@ -140,6 +143,7 @@ class NativeSettingsBridgeTest {
 
         assertEquals(AppLanguage.Persian, updated.language)
         assertEquals(AppThemeMode.Light, updated.themeMode)
+        assertFalse(updated.showChatSessionStats)
         assertEquals(30, updated.llmInactivityReconnectTimeoutSeconds)
         assertFalse(updated.keepTasksRunningInBackground)
         assertEquals("Keep me", updated.systemPrompt)

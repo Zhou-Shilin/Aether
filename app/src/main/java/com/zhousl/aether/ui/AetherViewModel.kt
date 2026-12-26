@@ -2547,6 +2547,15 @@ class AetherViewModel(
         }
     }
 
+    fun updateShowChatSessionStats(show: Boolean) {
+        _uiState.update { current ->
+            current.copy(settings = current.settings.copy(showChatSessionStats = show))
+        }
+        viewModelScope.launch {
+            settingsRepository.updateShowChatSessionStats(show)
+        }
+    }
+
     fun upsertProviderConfig(config: LlmProviderConfig) {
         viewModelScope.launch {
             val normalizedConfig = normalizeProviderConfig(config)

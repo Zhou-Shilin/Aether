@@ -207,6 +207,8 @@
     <string name="settings_system_theme_subtitle">Follow the system light or dark appearance.</string>
     <string name="settings_light_theme_subtitle">Keep the current bright appearance.</string>
     <string name="settings_dark_theme_subtitle">Use a darker interface across the app.</string>
+    <string name="settings_chat_session_stats">Show bottom session stats</string>
+    <string name="settings_chat_session_stats_description">Show turns, tokens, cache hit rate, and context usage below the composer. Per-message statistics remain available.</string>
     <string name="settings_system_prompt">System prompt</string>
     <string name="settings_system_prompt_description">Instructions applied to every new conversation.</string>
     <string name="settings_workspace_mode">Workspace mode</string>

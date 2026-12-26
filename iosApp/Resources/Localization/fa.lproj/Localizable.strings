@@ -268,3 +268,6 @@
 "Earlier output was trimmed." = "بخشی از خروجی قبلی حذف شد.";
 "Execution interrupted" = "اجرا متوقف شد";
 "Read only" = "فقط خواندنی";
+"Chat" = "گفتگو";
+"Show bottom session stats" = "نمایش آمار پایین گفتگو";
+"Show turns, tokens, cache hit rate, and context usage below the composer. Per-message statistics remain available." = "نمایش نوبت‌ها، توکن‌ها، نرخ برخورد کش و مصرف زمینه زیر کادر ورودی. دکمه آمار زیر هر پیام همچنان در دسترس می‌ماند.";
