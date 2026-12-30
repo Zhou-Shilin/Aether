@@ -2678,13 +2678,28 @@ fun IosComposeApp(
         LaunchedEffect(startupResolved, IosWorkspaceHost.isDuo.collectAsState().value) {
             if (startupResolved && IosWorkspaceHost.isDuo.value) IosWorkspaceHost.scheduledPrompts.collect { scheduled ->
                 val id = "scheduled-${scheduled.taskId}"
-                val target = sessionStates[id] ?: SharedSessionUiState(
-                    id = id, title = scheduled.title,
-                    selectedModelKey = sharedAppSettings.defaultChatModelKey,
-                ).also {
-                    it.hasCustomTitle = true
-                    sessionStates[id] = it
-                    if (sessions.none { summary -> summary.id == id }) sessions.add(0, SharedConversationSummary(id, scheduled.title))
+                val target = runSharedAppCatching {
+                    resolveScheduledSession(
+                        id = id,
+                        states = sessionStates,
+                        listedTitle = { sessions.firstOrNull { it.id == id }?.title },
+                        load = { key ->
+                            withContext(Dispatchers.Default) { checkNotNull(historyStore).load(key) }
+                        },
+                        create = {
+                            SharedSessionUiState(
+                                id = id,
+                                title = scheduled.title,
+                                selectedModelKey = sharedAppSettings.defaultChatModelKey,
+                            ).also { it.hasCustomTitle = true }
+                        },
+                    )
+                }.getOrElse {
+                    chatLoadFailure = Res.string.chat_session_read_failed
+                    return@collect
+                } ?: return@collect
+                if (sessions.none { it.id == id }) {
+                    sessions.add(0, SharedConversationSummary(id, target.title))
                 }
                 startChatTurn(scheduled.prompt, target = target, submissionType = "scheduled")
             }

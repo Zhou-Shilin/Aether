@@ -207,7 +207,7 @@ class AetherViewModel(
     private var didEvaluateWorkspaceMode = false
     private val _chatLoadFailure = MutableStateFlow<ChatLoadFailure?>(null)
     internal val chatLoadFailure = _chatLoadFailure.asStateFlow()
-    private var selectSessionJob: Job? = null
+    private val sessionSelection = SessionSelection()
     private var providerAuthJob: Job? = null
     private var extensionSendHookJob: Job? = null
     private var settingsSaveJob: Job? = null
@@ -1715,7 +1715,7 @@ class AetherViewModel(
     private fun startNewChatNow(
         selectedSkillIds: List<String>,
     ) {
-        selectSessionJob?.cancel()
+        sessionSelection.cancel()
         _uiState.update {
             val inheritedModelKey = currentConversationModelKey(it)
             val enabledSkillIds = it.installedSkills
@@ -1843,21 +1843,22 @@ class AetherViewModel(
     }
 
     fun selectSession(sessionId: String) {
-        selectSessionJob?.cancel()
-        val previousId = _uiState.value.currentSessionId
-        val previousDraft = _uiState.value.draftInput
-        val previousAttachments = _uiState.value.draftAttachments
-        selectSessionJob = viewModelScope.launch {
+        viewModelScope.launch { selectSessionAndAwait(sessionId) }
+    }
+
+    private suspend fun selectSessionAndAwait(sessionId: String): Boolean =
+        sessionSelection.select {
+            val previous = _uiState.value
             // Keep the current conversation and its draft intact until the new one is ready.
             val loadedSession = if (sessionId == DraftSessionId) {
                 null
             } else {
-                loadSessionForDisplay(sessionId, "session_selection_hydration_failed") ?: return@launch
+                loadSessionForDisplay(sessionId, "session_selection_hydration_failed") ?: return@select false
             }
             val latest = _uiState.value
-            if (latest.currentSessionId != previousId || latest.draftInput != previousDraft ||
-                latest.draftAttachments != previousAttachments
-            ) return@launch
+            if (latest.currentSessionId != previous.currentSessionId || latest.draftInput != previous.draftInput ||
+                latest.draftAttachments != previous.draftAttachments
+            ) return@select false
             _uiState.update { current ->
                 val sessions = if (loadedSession == null) {
                     current.sessions
@@ -1883,8 +1884,8 @@ class AetherViewModel(
                 )
             }
             persistSessionSelection(sessionId, loadedSession)
+            _uiState.value.currentSessionId == sessionId
         }
-    }
 
     fun renameSession(
         sessionId: String,
@@ -1905,7 +1906,7 @@ class AetherViewModel(
     }
 
     fun deleteSession(sessionId: String) {
-        selectSessionJob?.cancel()
+        sessionSelection.cancel()
         if (sessionExecutionManager.isSessionRunning(sessionId)) {
             emitTransientMessage(uiString(R.string.message_pause_before_deleting_session))
             return
@@ -3616,6 +3617,7 @@ class AetherViewModel(
     }
 
     override fun onCleared() {
+        sessionSelection.cancel()
         coreServiceReleases.forEach { it() }
         coreServiceReleases.clear()
         super.onCleared()
@@ -3935,9 +3937,9 @@ class AetherViewModel(
             val sessionId = args.optString("session_id").trim()
             require(sessionId.isNotBlank()) { "session_id is required." }
             withContext(Dispatchers.Main.immediate) {
-                selectSession(sessionId)
+                check(selectSessionAndAwait(sessionId)) { "Could not select the requested session." }
+                JSONObject().put("selected", sessionId)
             }
-            JSONObject().put("selected", sessionId)
         }
 
         "app.openScreen" -> {
@@ -4239,7 +4241,7 @@ class AetherViewModel(
             replayShowcase()
             return
         }
-        selectSessionJob?.cancel()
+        sessionSelection.cancel()
         val snapshot = _uiState.value
         if ("before_send" !in aetherAppExtensionManager.state.value.snapshot.eventNames) {
             submitCurrentMessageNow(runningFollowUpMode)
