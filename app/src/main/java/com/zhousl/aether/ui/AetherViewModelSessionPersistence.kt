@@ -430,7 +430,8 @@ internal fun AetherViewModel.persistSessionSelection(
         loadedSession: ChatSession?,
     ) {
         if (loadedSession == null) {
-            persistCurrentSessionId(sessionId)
+            // A failed read must not promote a metadata-only session to a writable snapshot.
+            if (sessionId == DraftSessionId) persistCurrentSessionId(sessionId)
             return
         }
         chatStateStore.update { persisted ->
