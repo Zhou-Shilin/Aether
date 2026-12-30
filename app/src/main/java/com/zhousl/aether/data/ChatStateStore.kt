@@ -92,6 +92,8 @@ class ChatStateStore(
         }
     }
 
+    internal suspend fun awaitInitialLoad() = repositoryStateReady.await()
+
     suspend fun flush() {
         repositoryStateReady.await()
         flushLatestPending(propagateFailure = true)

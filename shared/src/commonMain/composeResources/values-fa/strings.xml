@@ -1165,6 +1165,10 @@
     <string name="file_manager_delete_item">این مورد برای همیشه حذف می‌شود.</string>
     <string name="file_manager_failed">عملیات فایل ناموفق بود</string>
     <string name="file_manager_unknown_error">خطای ناشناخته</string>
+    <string name="chat_load_error_title">بارگیری تاریخچهٔ گفتگوها ناموفق بود</string>
+    <string name="chat_session_read_failed">خواندن این گفتگو ممکن نشد. دوباره آن را از فهرست گفتگوها باز کنید.</string>
+    <string name="chat_session_read_low_memory">حافظهٔ کافی برای باز کردن این گفتگو وجود ندارد. برنامه را دوباره اجرا کنید و سپس دوباره تلاش کنید.</string>
+    <string name="chat_history_read_failed">برخی گفتگوها بارگیری نشدند. برنامه را دوباره اجرا کنید و دوباره تلاش کنید.</string>
     <string name="common_ok">تأیید</string>
     <string name="file_manager_preview_too_large">فایل برای پیش‌نمایش بزرگ است (حداکثر %1$d مگابایت).</string>
     <string name="file_manager_unable_to_prepare">آماده‌سازی پیش‌نمایش ممکن نیست.</string>

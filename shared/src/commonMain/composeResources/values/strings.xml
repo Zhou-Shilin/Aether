@@ -1156,6 +1156,10 @@
     <string name="file_manager_delete_item">This item will be permanently deleted.</string>
     <string name="file_manager_failed">File operation failed</string>
     <string name="file_manager_unknown_error">Unknown error</string>
+    <string name="chat_load_error_title">Could not load chat history</string>
+    <string name="chat_session_read_failed">This conversation could not be read. Try opening it again from the conversation list.</string>
+    <string name="chat_session_read_low_memory">There was not enough memory to open this conversation. Restart the app before trying again.</string>
+    <string name="chat_history_read_failed">Some chats could not be loaded. Restart the app and try again.</string>
     <string name="common_ok">OK</string>
     <string name="file_manager_preview_too_large">File is too large to preview (maximum %1$d MB).</string>
     <string name="file_manager_unable_to_prepare">Unable to prepare preview.</string>

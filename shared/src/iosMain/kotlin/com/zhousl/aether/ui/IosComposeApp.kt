@@ -1075,6 +1075,8 @@ fun IosComposeApp(
         }
         var route by rememberSaveable { mutableStateOf(SharedRoute.Onboarding) }
         var startupResolved by remember { mutableStateOf(false) }
+        var chatLoadFailure by remember { mutableStateOf<org.jetbrains.compose.resources.StringResource?>(null) }
+        var pendingSessionLoad by remember { mutableStateOf<Job?>(null) }
         var extensionRuntimeReady by remember(runtime) { mutableStateOf(false) }
         LaunchedEffect(runtime, capabilities.scriptExtensions) {
             if (capabilities.scriptExtensions) {
@@ -1513,11 +1515,16 @@ fun IosComposeApp(
             // large history; the remaining sessions are restored in the background below.
             sessionStates.clear()
             sessions.clear()
-            val persistedCurrentSessionId = historyStore?.loadCurrentSessionId()
-            val persistedCurrent = if (persistedCurrentSessionId == SharedDraftSessionId) {
+            val currentRead = runSharedAppCatching {
+                withContext(Dispatchers.Default) {
+                    val id = historyStore?.loadCurrentSessionId()
+                    if (id == null || id == SharedDraftSessionId) null
+                    else checkNotNull(historyStore?.load(id))
+                }
+            }
+            val persistedCurrent = currentRead.getOrElse {
+                chatLoadFailure = Res.string.chat_session_read_failed
                 null
-            } else {
-                withContext(Dispatchers.Default) { historyStore?.loadCurrent() }
             }
             val restored = persistedCurrent?.toSharedSessionUiState()?.also { state ->
                 sessionStates[state.id] = state
@@ -1537,7 +1544,12 @@ fun IosComposeApp(
             if (!restored.isDraft) persistSession(restored)
             // Titles come straight from the session table, so the sidebar is complete right away;
             // message decoding for the other sessions continues below.
-            val storedTitles = historyStore?.loadSessionTitles().orEmpty()
+            val storedTitles = runSharedAppCatching {
+                historyStore?.loadSessionTitles().orEmpty()
+            }.getOrElse {
+                chatLoadFailure = Res.string.chat_history_read_failed
+                return@LaunchedEffect
+            }
             val storedIds = storedTitles.mapTo(mutableSetOf()) { it.first }
             // Keep sessions created while history was loading; otherwise follow the stored order.
             val createdMeanwhile = sessions.filter { it.id !in storedIds }
@@ -1547,8 +1559,13 @@ fun IosComposeApp(
             sessions += storedTitles.map { (id, title) ->
                 summariesById[id] ?: SharedConversationSummary(id, title)
             }
-            val remainingSessions = withContext(Dispatchers.Default) {
-                historyStore?.loadAll().orEmpty()
+            // Keep the sidebar usable. Do not immediately retry a failed read in loadAll().
+            if (currentRead.isFailure) return@LaunchedEffect
+            val remainingSessions = runSharedAppCatching {
+                withContext(Dispatchers.Default) { historyStore?.loadAll().orEmpty() }
+            }.getOrElse {
+                chatLoadFailure = Res.string.chat_history_read_failed
+                return@LaunchedEffect
             }
             remainingSessions.forEach { persisted ->
                 // Skip sessions deleted (or already opened on demand) while history was loading.
@@ -2674,6 +2691,7 @@ fun IosComposeApp(
         }
 
         fun createNewSession(useDefaultSkills: Boolean = true): SharedSessionUiState {
+            pendingSessionLoad?.cancel()
             IosAnalytics.capture("conversation started")
             currentSession.clearComposerDraft()
             val inheritedModelKey = resolveSharedConversationModelKey(
@@ -4288,6 +4306,7 @@ fun IosComposeApp(
                         createNewSession()
                     },
                     onSessionSelected = { selectedId ->
+                        pendingSessionLoad?.cancel()
                         if (selectedId != sessionId) {
                             showStarterPromptHint = false
                             val loaded = sessionStates[selectedId]
@@ -4295,14 +4314,22 @@ fun IosComposeApp(
                                 showSession(loaded)
                             } else {
                                 // Listed but not decoded yet: background restore is still running.
-                                appScope.launch {
-                                    val persisted = withContext(Dispatchers.Default) {
-                                        historyStore?.load(selectedId)
-                                    } ?: return@launch
-                                    if (sessions.none { it.id == selectedId }) return@launch
-                                    val state = sessionStates[selectedId]
-                                        ?: persisted.toSharedSessionUiState().also { sessionStates[selectedId] = it }
-                                    showSession(state)
+                                val previous = currentSession
+                                val previousInput = previous.input
+                                pendingSessionLoad = appScope.launch {
+                                    val result = runSharedAppCatching {
+                                        withContext(Dispatchers.Default) { historyStore?.load(selectedId) }
+                                    }
+                                    if (previous !== currentSession || previous.input != previousInput ||
+                                        sessions.none { it.id == selectedId }
+                                    ) return@launch
+                                    val state = sessionStates[selectedId] ?: result.getOrNull()
+                                        ?.toSharedSessionUiState()?.also { sessionStates[selectedId] = it }
+                                    if (state == null) {
+                                        chatLoadFailure = Res.string.chat_session_read_failed
+                                    } else {
+                                        showSession(state)
+                                    }
                                 }
                             }
                         }
@@ -4405,6 +4432,19 @@ fun IosComposeApp(
                 },
                 onDecline = { platformServices.terminateApplication() },
             )
+        } else if (chatLoadFailure != null) {
+            chatLoadFailure?.let { message ->
+                AlertDialog(
+                    onDismissRequest = { chatLoadFailure = null },
+                    title = { Text(stringResource(Res.string.chat_load_error_title)) },
+                    text = { Text(stringResource(message)) },
+                    confirmButton = {
+                        TextButton(onClick = { chatLoadFailure = null }) {
+                            Text(stringResource(Res.string.common_ok))
+                        }
+                    },
+                )
+            }
         } else if (alpineSetupPreviewVisible) {
             RuntimeSetupStep(
                 runtime = runtime,

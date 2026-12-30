@@ -404,22 +404,9 @@ internal suspend fun AetherViewModel.hydrateCurrentSessionMessages(persisted: Pe
         val currentSessionId = persisted.currentSessionId.ifBlank { DraftSessionId }
         if (currentSessionId == DraftSessionId) return persisted
         val currentSession = persisted.sessions.firstOrNull { it.id == currentSessionId } ?: return persisted
-        if (currentSession.messages.isNotEmpty() || currentSession.messageCount <= 0) return persisted
-        val loadedSession = runCatchingPreservingCancellation {
-            withContext(Dispatchers.IO) {
-                runtime.chatRepository.getSessionWithMessages(currentSessionId)
-            }
-        }.getOrElse { throwable ->
-            if (throwable is CancellationException) throw throwable
-            diagnosticLogger.exception(
-                category = "storage",
-                event = "session_hydration_failed",
-                throwable = throwable,
-                level = "warn",
-                sessionId = currentSessionId,
-            )
-            null
-        } ?: return persisted
+        if (!currentSession.hasUnloadedHistory()) return persisted
+        val loadedSession = loadSessionForDisplay(currentSessionId, "session_hydration_failed")
+            ?: return persisted.copy(currentSessionId = DraftSessionId)
         return persisted.copy(
             sessions = replaceOrPrependSession(persisted.sessions, loadedSession),
         )

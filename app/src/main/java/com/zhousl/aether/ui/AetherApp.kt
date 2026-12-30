@@ -1337,6 +1337,26 @@ private fun AetherAppContent(
                 onDecline = { context.findActivity()?.finishAffinity() },
             )
         }
+        val loadFailure by viewModel.chatLoadFailure.collectAsStateWithLifecycle()
+        if (uiState.isStartupRouteResolved && (uiState.settings.privacyPolicyAccepted || com.zhousl.aether.BuildConfig.SHOWCASE_MODE)) {
+            loadFailure?.let { failure ->
+                val message = when (failure) {
+                    ChatLoadFailure.History -> R.string.chat_history_read_failed
+                    ChatLoadFailure.Session -> R.string.chat_session_read_failed
+                    ChatLoadFailure.Memory -> R.string.chat_session_read_low_memory
+                }
+                AlertDialog(
+                    onDismissRequest = viewModel::dismissChatLoadFailure,
+                    title = { Text(stringResource(R.string.chat_load_error_title)) },
+                    text = { Text(stringResource(message)) },
+                    confirmButton = {
+                        TextButton(onClick = viewModel::dismissChatLoadFailure) {
+                            Text(stringResource(R.string.common_ok))
+                        }
+                    },
+                )
+            }
+        }
         if (uiState.isStartupRouteResolved && uiState.settings.privacyPolicyAccepted &&
             uiState.showPhoneUsePermissionDialog && !com.zhousl.aether.BuildConfig.SHOWCASE_MODE) {
             AlertDialog(

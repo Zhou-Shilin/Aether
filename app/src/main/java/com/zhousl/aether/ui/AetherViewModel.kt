@@ -114,7 +114,9 @@ import com.zhousl.aether.runtime.LocalRuntimeSetupState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -203,6 +205,8 @@ class AetherViewModel(
     internal val _uiState = MutableStateFlow(AetherUiState())
     private val _transientMessages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
     private var didEvaluateWorkspaceMode = false
+    private val _chatLoadFailure = MutableStateFlow<ChatLoadFailure?>(null)
+    internal val chatLoadFailure = _chatLoadFailure.asStateFlow()
     private var selectSessionJob: Job? = null
     private var providerAuthJob: Job? = null
     private var extensionSendHookJob: Job? = null
@@ -281,6 +285,11 @@ class AetherViewModel(
                 agentModeController.refreshAuthorization(settings)
                 maybeInitializeWorkspaceMode(settings)
             }
+        }
+
+        viewModelScope.launch {
+            val initial = runCatchingPreservingCancellation { chatStateStore.awaitInitialLoad() }
+            initial.chatLoadFailure(initialLoad = true)?.let { _chatLoadFailure.value = it }
         }
 
         viewModelScope.launch {
@@ -1706,6 +1715,7 @@ class AetherViewModel(
     private fun startNewChatNow(
         selectedSkillIds: List<String>,
     ) {
+        selectSessionJob?.cancel()
         _uiState.update {
             val inheritedModelKey = currentConversationModelKey(it)
             val enabledSkillIds = it.installedSkills
@@ -1807,58 +1817,70 @@ class AetherViewModel(
             ?: resolveDefaultChatModelKey(state.settings, state.providerConfigs)
     }
 
-    fun selectSession(sessionId: String) {
-        selectSessionJob?.cancel()
-        _uiState.update { current ->
-            current.copy(
-                currentScreen = AppScreen.Chat,
-                sessions = current.sessions.withMessagesOnlyForSession(sessionId),
-                currentSessionId = sessionId,
-                draftInput = "",
-                draftAttachments = emptyList(),
-                draftSelectedModelKey = "",
-                draftSelectedSkillIds = emptyList(),
-                draftSelectedMcpServerIds = emptyList(),
-                draftAgentModeEnabled = false,
-                draftChromeEnabled = false,
-                draftWorkspaceId = null,
-                editingSessionId = null,
-                editingMessageId = null,
-                unviewedCompletedSessionIds = current.unviewedCompletedSessionIds - sessionId,
-                showStarterPromptHint = false,
+    fun dismissChatLoadFailure() {
+        _chatLoadFailure.value = null
+    }
+
+    internal suspend fun loadSessionForDisplay(sessionId: String, event: String): ChatSession? {
+        val result = runCatchingPreservingCancellation {
+            withContext(Dispatchers.IO) {
+                runtime.chatRepository.getSessionWithMessages(sessionId)
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        val failure = result.chatLoadFailure() ?: return result.getOrNull()
+        result.exceptionOrNull()?.let { throwable ->
+            diagnosticLogger.exception(
+                category = "storage",
+                event = event,
+                throwable = throwable,
+                level = "warn",
+                sessionId = sessionId,
             )
         }
+        _chatLoadFailure.value = failure
+        return null
+    }
+
+    fun selectSession(sessionId: String) {
+        selectSessionJob?.cancel()
+        val previousId = _uiState.value.currentSessionId
+        val previousDraft = _uiState.value.draftInput
+        val previousAttachments = _uiState.value.draftAttachments
         selectSessionJob = viewModelScope.launch {
+            // Keep the current conversation and its draft intact until the new one is ready.
             val loadedSession = if (sessionId == DraftSessionId) {
                 null
             } else {
-                runCatchingPreservingCancellation {
-                    withContext(Dispatchers.IO) {
-                        runtime.chatRepository.getSessionWithMessages(sessionId)
-                    }
-                }.getOrElse { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    diagnosticLogger.exception(
-                        category = "storage",
-                        event = "session_selection_hydration_failed",
-                        throwable = throwable,
-                        level = "warn",
-                        sessionId = sessionId,
-                    )
-                    null
-                }
+                loadSessionForDisplay(sessionId, "session_selection_hydration_failed") ?: return@launch
             }
-            loadedSession?.let { session ->
-                _uiState.update { current ->
-                    if (current.currentSessionId != sessionId) {
-                        current
-                    } else {
-                        current.copy(
-                            sessions = replaceOrPrependSession(current.sessions, session)
-                                .withMessagesOnlyForSession(sessionId),
-                        )
-                    }
+            val latest = _uiState.value
+            if (latest.currentSessionId != previousId || latest.draftInput != previousDraft ||
+                latest.draftAttachments != previousAttachments
+            ) return@launch
+            _uiState.update { current ->
+                val sessions = if (loadedSession == null) {
+                    current.sessions
+                } else {
+                    replaceOrPrependSession(current.sessions, loadedSession)
                 }
+                current.copy(
+                    currentScreen = AppScreen.Chat,
+                    sessions = sessions.withMessagesOnlyForSession(sessionId),
+                    currentSessionId = sessionId,
+                    draftInput = "",
+                    draftAttachments = emptyList(),
+                    draftSelectedModelKey = "",
+                    draftSelectedSkillIds = emptyList(),
+                    draftSelectedMcpServerIds = emptyList(),
+                    draftAgentModeEnabled = false,
+                    draftChromeEnabled = false,
+                    draftWorkspaceId = null,
+                    editingSessionId = null,
+                    editingMessageId = null,
+                    unviewedCompletedSessionIds = current.unviewedCompletedSessionIds - sessionId,
+                    showStarterPromptHint = false,
+                )
             }
             persistSessionSelection(sessionId, loadedSession)
         }
@@ -1883,6 +1905,7 @@ class AetherViewModel(
     }
 
     fun deleteSession(sessionId: String) {
+        selectSessionJob?.cancel()
         if (sessionExecutionManager.isSessionRunning(sessionId)) {
             emitTransientMessage(uiString(R.string.message_pause_before_deleting_session))
             return
@@ -4216,6 +4239,7 @@ class AetherViewModel(
             replayShowcase()
             return
         }
+        selectSessionJob?.cancel()
         val snapshot = _uiState.value
         if ("before_send" !in aetherAppExtensionManager.state.value.snapshot.eventNames) {
             submitCurrentMessageNow(runningFollowUpMode)
@@ -4336,6 +4360,13 @@ class AetherViewModel(
                     context = buildAetherExtensionHostState(_uiState.value),
                 )
             }
+            return
+        }
+
+        // A metadata-only session is not an empty conversation. Keep the unsent draft.
+        val target = snapshot.sessions.firstOrNull { it.id == targetSessionId }
+        if (target?.hasUnloadedHistory() == true) {
+            _chatLoadFailure.value = ChatLoadFailure.Session
             return
         }
 
