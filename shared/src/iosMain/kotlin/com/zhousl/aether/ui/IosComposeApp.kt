@@ -281,6 +281,7 @@ import com.zhousl.aether.data.chatdb.PersistedAssistantResponseBlockType
 import com.zhousl.aether.data.chatdb.PersistedReasoningSummaryChunk
 import com.zhousl.aether.data.chatdb.PersistedReasoningTrace
 import com.zhousl.aether.data.chatdb.PersistedMessageDisplayKind
+import com.zhousl.aether.data.chatdb.SelectedBranchCodec
 import com.zhousl.aether.data.chatdb.SharedChatHistoryStore
 import com.zhousl.aether.data.chatdb.SharedDraftSessionId
 import com.zhousl.aether.data.chatdb.PersistedChatSession
@@ -8790,9 +8791,17 @@ internal fun SharedChatMessage.interruptedByBackgroundExpiration(status: String 
         isErrorWhenBlank = true,
     )
 
+internal val sharedBranchCodec = SelectedBranchCodec<SharedChatMessage>(
+    branches = { it.userBranches },
+    selectedIndex = { it.selectedUserBranchIndex },
+    withoutBranches = {
+        it.copy(userBranches = emptyList(), selectedUserBranchIndex = 0, branchIndex = 0, branchCount = 1)
+    },
+    replaceBranches = { message, variants -> message.copy(userBranches = variants) },
+)
+
 internal fun List<SharedChatMessage>.toPersistedMessages(): List<PersistedChatMessage> =
-    syncSharedUserBranches()
-        .filterNot(SharedChatMessage::isStreaming)
+    sharedBranchCodec.encode(filterNot(SharedChatMessage::isStreaming).syncSharedUserBranches())
         .map(SharedChatMessage::toPersistedMessage)
 
 private fun SharedChatMessage.toPersistedMessage(): PersistedChatMessage =

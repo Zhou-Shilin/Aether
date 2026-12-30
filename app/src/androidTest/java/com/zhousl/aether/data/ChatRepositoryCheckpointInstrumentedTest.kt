@@ -524,6 +524,23 @@ class ChatRepositoryCheckpointInstrumentedTest {
     }
 
     @Test
+    fun selectedTailIsCompactInRoomAndReconnectedAfterLoading() = runBlocking {
+        val id = "selected-tail"
+        val old = ChatMessage("a", MessageAuthor.User, "old")
+        val active = ChatMessage("b", MessageAuthor.User, "new")
+        val latest = ChatMessage("reply", MessageAuthor.Agent, "one copy only")
+        val group = ChatBranchGroup(listOf(listOf(old), listOf(active, latest)), 1)
+        val messages = listOf(active.copy(branchGroup = group), latest)
+        repository.updateChatState(listOf(ChatSession(id, "title", "", messages = messages)), id)
+        val rows = database.chatHistoryDao().getMessagesForSessionInPositionRange(id, 0, 2)
+        assertFalse(rows.first().messageJson.contains(latest.text))
+        assertTrue(rows.last().messageJson.contains(latest.text))
+        val loaded = requireNotNull(repository.getSessionWithMessages(id)).messages
+        val storedGroup = requireNotNull(loaded.first().branchGroup)
+        assertTrue(storedGroup.branches[1].last() === loaded.last())
+    }
+
+    @Test
     fun branchSnapshotKeepsAgentRefsForInactiveMessages() = runBlocking {
         val sessionId = "session-branch-agent-refs"
         val inactiveUser = ChatMessage("user-inactive", MessageAuthor.User, "old branch")
