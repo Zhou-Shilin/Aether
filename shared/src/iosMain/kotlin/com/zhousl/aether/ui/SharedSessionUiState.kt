@@ -62,9 +62,11 @@ internal fun SharedSessionUiState.retainEnabledMcpSelections(enabledMcpServerIds
 internal fun PersistedChatSession.toSharedSessionUiState(): SharedSessionUiState =
     SharedSessionUiState(
         id = id,
-        initialMessages = messages.map(PersistedChatMessage::toSharedChatMessage).filter { message ->
-            message.fromUser || message.hasSharedVisibleAssistantWork()
-        },
+        initialMessages = sharedBranchCodec.decode(
+            messages.map(PersistedChatMessage::toSharedChatMessage).filter { message ->
+                message.fromUser || message.hasSharedVisibleAssistantWork()
+            },
+        ),
         selectedSkillIds = selectedSkillIds,
         activeSkills = activeSkills,
         activeMcpServerIds = activeMcpServerIds,

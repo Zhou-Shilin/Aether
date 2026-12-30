@@ -19,6 +19,7 @@ import com.zhousl.aether.data.chatdb.ChatMessageSummaryEntity
 import com.zhousl.aether.data.chatdb.ChatSessionEntity
 import com.zhousl.aether.data.chatdb.ChatSessionMessageStatsEntity
 import com.zhousl.aether.data.chatdb.ChatStateMetaEntity
+import com.zhousl.aether.data.chatdb.SelectedBranchCodec
 import com.zhousl.aether.data.chatdb.ChatWorkspaceFileRefEntity
 
 import com.zhousl.aether.ui.AttachmentKind
@@ -48,6 +49,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
+
+internal val chatBranchCodec = SelectedBranchCodec<ChatMessage>(
+    branches = { it.branchGroup?.branches.orEmpty() },
+    selectedIndex = { it.branchGroup?.selectedIndex ?: -1 },
+    withoutBranches = { it.copy(branchGroup = null) },
+    replaceBranches = { message, variants ->
+        message.copy(branchGroup = message.branchGroup?.copy(branches = variants))
+    },
+)
 
 private const val DraftSessionId = "draft"
 private const val MessageJsonChunkSize = 64 * 1024
@@ -583,7 +593,7 @@ class ChatRepository(
             estimatedJsonBytes = 0L
         }
 
-        messages.forEachIndexed { index, message ->
+        chatBranchCodec.encode(messages).forEachIndexed { index, message ->
             val messageJson = message.toJson().toString()
             val nextJsonBytes = messageJson.length.toLong() * 2L
             if (
@@ -653,7 +663,7 @@ class ChatRepository(
 
             sessions.forEach { session ->
                 val existingMessageCount = existingMessageCounts[session.id] ?: 0
-                val syncedMessages = syncActiveBranches(session.messages)
+                val syncedMessages = chatBranchCodec.encode(syncActiveBranches(session.messages))
                 val isMetadataOnlySnapshot = writeIntent != PersistedChatWriteIntent.ReplaceFromImport &&
                     session.id != safeCurrentSessionId &&
                     syncedMessages.isEmpty() &&
@@ -1064,7 +1074,7 @@ private fun ChatSessionEntity.toChatSession(
         title = title,
         preview = preview,
         hasCustomTitle = hasCustomTitle,
-        messages = orderedMessages,
+        messages = chatBranchCodec.decode(orderedMessages),
         messageCount = stats?.messageCount ?: orderedMessages.size,
         lastMessageAtMillis = stats?.lastMessageAtMillis ?: orderedMessages.maxOfOrNull { it.createdAtMillis },
         selectedSkillIds = emptyList(),
@@ -1106,7 +1116,9 @@ internal fun parseChatSessionsForMigration(rawValue: String): LegacyChatSessions
                             title = session.optString("title"),
                             preview = session.optString("preview"),
                             hasCustomTitle = session.optBoolean("hasCustomTitle", false),
-                            messages = parseMessages(session.optJSONArrayOrThrow("messages", sessionIndex)),
+                            messages = chatBranchCodec.decode(
+                                parseMessages(session.optJSONArrayOrThrow("messages", sessionIndex)),
+                            ),
                             selectedSkillIds = emptyList(),
                             activeSkills = emptyList(),
                             activeMcpServerIds = emptyList(),
@@ -1164,7 +1176,9 @@ internal fun ChatSession.toJson(): JSONObject = JSONObject().apply {
     put("agentModeEnabled", agentModeEnabled)
     put("chromeEnabled", chromeEnabled)
     put("selectedModelKey", selectedModelKey)
-    put("messages", JSONArray().apply { syncActiveBranches(messages).forEach { put(it.toJson()) } })
+    put("messages", JSONArray().apply {
+        chatBranchCodec.encode(syncActiveBranches(messages)).forEach { put(it.toJson()) }
+    })
 }
 
 private fun parseMessages(messages: JSONArray?): List<ChatMessage> {
