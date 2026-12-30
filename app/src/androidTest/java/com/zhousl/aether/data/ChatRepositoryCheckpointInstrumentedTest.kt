@@ -13,6 +13,7 @@ import com.zhousl.aether.ui.ChatBranchGroup
 import com.zhousl.aether.ui.ChatMessage
 import com.zhousl.aether.ui.ChatSession
 import com.zhousl.aether.ui.MessageAuthor
+import com.zhousl.aether.ui.switchMessageBranch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -521,6 +522,53 @@ class ChatRepositoryCheckpointInstrumentedTest {
             remaining.filter { it.aetherMessageId == "user-1" }.map { it.piEntryId },
         )
         assertTrue(remaining.none { it.aetherMessageId == "user-2" })
+    }
+
+    @Test
+    fun compactSelectedBranchCanSwitchAfterRoomRoundTrip() = runBlocking {
+        val id = "session-branch-round-trip"
+        val old = ChatMessage("old", MessageAuthor.User, "prompt")
+        val active = ChatMessage("new", MessageAuthor.User, "prompt")
+        val previous = ChatMessage("previous", MessageAuthor.Agent, "previous answer")
+        val latest = ChatMessage("latest", MessageAuthor.Agent, "latest answer")
+        val group = ChatBranchGroup(listOf(listOf(old, previous), listOf(active, latest)), 1)
+        val messages = listOf(active.copy(branchGroup = group), latest)
+        val session = ChatSession(id, "title", "preview", messages = messages)
+        repository.updateChatState(listOf(session), id)
+
+        val loaded = requireNotNull(repository.getSessionWithMessages(id)).messages
+        val saved = requireNotNull(loaded.first().branchGroup)
+        assertEquals(listOf(active.id), saved.branches[1].map { it.id })
+        val first = requireNotNull(switchMessageBranch(loaded, active.id, -1))
+        assertEquals(listOf(old.id, previous.id), first.map { it.id })
+        repository.updateChatState(listOf(session.copy(messages = first)), id)
+        val reloaded = requireNotNull(repository.getSessionWithMessages(id)).messages
+        val second = requireNotNull(switchMessageBranch(reloaded, old.id, 1))
+        assertEquals(listOf(active.id, latest.id), second.map { it.id })
+    }
+
+    @Test
+    fun metadataOnlySelectionCannotClearExistingMessages() = runBlocking {
+        val id = "session-metadata-only"
+        val message = ChatMessage("user-1", MessageAuthor.User, "original")
+        val session = ChatSession(id, "title", "preview", messages = listOf(message))
+        repository.updateChatState(listOf(session), id)
+        repository.upsertAgentMessageRefs(id, listOf(message.id), listOf("entry-1"))
+
+        // Same shape as a session whose messages failed to hydrate.
+        repository.updateChatState(listOf(session.copy(messages = emptyList())), id)
+        assertEquals(
+            listOf(message.id),
+            database.chatHistoryDao().getMessageSummariesForSession(id).map { it.id },
+        )
+        assertEquals(
+            listOf("entry-1"),
+            database.chatHistoryDao().getAgentMessageRefs(id).map { it.piEntryId },
+        )
+
+        // An intentional edit derives a new zero count.
+        repository.updateChatState(listOf(session.copy(messages = emptyList(), messageCount = 0)), id)
+        assertTrue(database.chatHistoryDao().getMessageSummariesForSession(id).isEmpty())
     }
 
     @Test

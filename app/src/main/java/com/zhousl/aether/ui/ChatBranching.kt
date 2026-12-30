@@ -92,29 +92,27 @@ fun switchMessageBranch(
             message
         }
     }
-    return synced.take(messageIndex) + replacementTail
+    return syncActiveBranches(synced.take(messageIndex) + replacementTail)
 }
 
 fun syncActiveBranches(messages: List<ChatMessage>): List<ChatMessage> {
     if (messages.none { it.branchGroup != null }) return messages
 
-    var updated = messages
-    updated.indices.reversed().forEach { index ->
-        val message = updated[index]
-        val group = message.branchGroup ?: return@forEach
-        if (group.branches.isEmpty()) return@forEach
-
-        val selectedIndex = group.selectedIndex.coerceIn(0, group.branches.lastIndex)
-        val activeTail = stripBranchController(updated.drop(index))
-        val syncedGroup = group.copy(
-            branches = group.branches.replaceAt(selectedIndex, activeTail),
-            selectedIndex = selectedIndex,
+    // The selected tail already lives in the enclosing message list. Keep a
+    // non-empty first message so the existing JSON reader retains this slot.
+    // Editing or switching materializes the outgoing tail before it goes inactive.
+    return messages.map { message ->
+        val group = message.branchGroup ?: return@map message
+        if (group.branches.isEmpty()) return@map message
+        val selected = group.selectedIndex.coerceIn(0, group.branches.lastIndex)
+        val anchor = message.copy(branchGroup = null)
+        message.copy(
+            branchGroup = group.copy(
+                branches = group.branches.replaceAt(selected, listOf(anchor)),
+                selectedIndex = selected,
+            ),
         )
-        updated = updated.toMutableList().apply {
-            set(index, message.copy(branchGroup = syncedGroup))
-        }
     }
-    return updated
 }
 
 private fun stripBranchController(tail: List<ChatMessage>): List<ChatMessage> =

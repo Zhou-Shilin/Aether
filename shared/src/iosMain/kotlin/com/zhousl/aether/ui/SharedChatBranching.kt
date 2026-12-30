@@ -53,7 +53,7 @@ internal fun switchSharedUserMessageBranch(
     val targetTail = updatedBranches[resolvedTarget]
     if (targetTail.isEmpty()) return null
 
-    return synced.take(messageIndex) + targetTail.mapIndexed { index, message ->
+    val restored = targetTail.mapIndexed { index, message ->
         if (index == 0) {
             message.copy(
                 userBranches = updatedBranches,
@@ -65,31 +65,24 @@ internal fun switchSharedUserMessageBranch(
             message
         }
     }
+    return (synced.take(messageIndex) + restored).syncSharedUserBranches()
 }
 
 internal fun List<SharedChatMessage>.syncSharedUserBranches(): List<SharedChatMessage> {
     if (none { it.userBranches.isNotEmpty() }) return this
-    var updated = this
-    updated.indices.reversed().forEach { index ->
-        val message = updated[index]
-        if (message.userBranches.isEmpty()) return@forEach
-        val selectedIndex = message.selectedUserBranchIndex
-            .coerceIn(0, message.userBranches.lastIndex)
-        val activeTail = updated.drop(index).stripSharedBranchController()
-        val syncedBranches = message.userBranches.replaceAt(selectedIndex, activeTail)
-        updated = updated.toMutableList().apply {
-            set(
-                index,
-                message.copy(
-                    userBranches = syncedBranches,
-                    selectedUserBranchIndex = selectedIndex,
-                    branchIndex = selectedIndex,
-                    branchCount = syncedBranches.size,
-                ),
-            )
-        }
+    // The enclosing list holds the live tail. Only the outgoing branch needs a
+    // full snapshot when editing or switching, just like Android.
+    return map { message ->
+        if (message.userBranches.isEmpty()) return@map message
+        val selected = message.selectedUserBranchIndex.coerceIn(0, message.userBranches.lastIndex)
+        val anchor = message.withoutSharedBranchController()
+        message.copy(
+            userBranches = message.userBranches.replaceAt(selected, listOf(anchor)),
+            selectedUserBranchIndex = selected,
+            branchIndex = selected,
+            branchCount = message.userBranches.size,
+        )
     }
-    return updated
 }
 
 private fun List<SharedChatMessage>.stripSharedBranchController(): List<SharedChatMessage> =

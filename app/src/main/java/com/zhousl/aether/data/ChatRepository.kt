@@ -655,7 +655,7 @@ class ChatRepository(
                 val existingMessageCount = existingMessageCounts[session.id] ?: 0
                 val syncedMessages = syncActiveBranches(session.messages)
                 val isMetadataOnlySnapshot = writeIntent != PersistedChatWriteIntent.ReplaceFromImport &&
-                    session.id != safeCurrentSessionId &&
+                    (session.id != safeCurrentSessionId || session.messageCount > 0) &&
                     syncedMessages.isEmpty() &&
                     existingMessageCount > 0
                 if (!isMetadataOnlySnapshot) {
