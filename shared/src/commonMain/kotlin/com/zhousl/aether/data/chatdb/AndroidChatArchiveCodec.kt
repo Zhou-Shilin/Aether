@@ -14,15 +14,46 @@ import kotlinx.serialization.json.put
 internal fun encodeAndroidChatSessions(sessions: List<PersistedChatSession>): JsonArray =
     buildJsonArray { sessions.forEach { add(it.toAndroidChatSessionJson()) } }
 
-internal fun decodeAndroidChatSessions(value: JsonArray): List<PersistedChatSession> =
+internal fun decodeAndroidChatSessions(
+    value: JsonArray,
+    allowRecovery: Boolean = true,
+): List<PersistedChatSession> =
     runCatching {
         value.mapIndexed { index, element ->
-            checkNotNull(element as? JsonObject) { "Invalid chat session at index $index" }
-                .toPersistedChatSession(index)
+            val session = checkNotNull(element as? JsonObject) { "Invalid chat session at index $index" }
+            if (!allowRecovery) {
+                require(session.string("id").isNotBlank())
+                validateMessageList(requireNotNull(session.array("messages")))
+            }
+            session.toPersistedChatSession(index)
         }
     }.getOrElse { failure ->
+        if (!allowRecovery) throw IllegalArgumentException("Invalid chat history in app backup.", failure)
         listOf(corruptedAndroidChatStateSession(value.toString(), failure))
     }
+
+private fun validateMessageList(messages: JsonArray) {
+    val ids = mutableSetOf<String>()
+    messages.forEach { element ->
+        val message = requireNotNull(element as? JsonObject)
+        val id = message.string("id")
+        require(id.isNotBlank() && ids.add(id))
+        require(message.string("author") in setOf("User", "Agent") && "text" in message)
+        for (key in listOf("attachments", "toolInvocations")) {
+            if (key in message) require(message.array(key)?.all { it is JsonObject } == true)
+        }
+        message["branchGroup"]?.let { value ->
+            val group = requireNotNull(value as? JsonObject)
+            val branches = requireNotNull(group.array("branches"))
+            require(branches.size >= 2 && requireNotNull(group.long("selectedIndex")) in 0L until branches.size.toLong())
+            branches.forEach {
+                val branch = requireNotNull(it as? JsonArray)
+                require(branch.isNotEmpty())
+                validateMessageList(branch)
+            }
+        }
+    }
+}
 
 private fun corruptedAndroidChatStateSession(
     rawValue: String,

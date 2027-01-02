@@ -1154,6 +1154,14 @@
     <string name="file_manager_delete_item">此项目将被永久删除。</string>
     <string name="file_manager_failed">文件操作失败</string>
     <string name="file_manager_unknown_error">未知错误</string>
+    <string name="chat_load_error_title">聊天记录加载失败</string>
+    <string name="chat_session_read_failed">无法读取这条会话。请从会话列表重新打开。</string>
+    <string name="chat_session_read_low_memory">内存不足，无法打开这条会话。请重启应用后再试。</string>
+    <string name="chat_history_read_failed">暂时无法读取聊天记录，草稿已保留。请重试，恢复后才能发送和保存。</string>
+    <string name="chat_older_read_failed">无法读取更早的消息，已显示的内容保持不变。</string>
+    <string name="chat_save_failed">更改尚未保存，请在关闭应用前重试。</string>
+    <string name="chat_delete_failed">会话删除失败，请重新尝试删除。</string>
+    <string name="chat_save_error_title">无法保存聊天记录</string>
     <string name="common_ok">好的</string>
     <string name="file_manager_preview_too_large">文件过大，无法预览（最大%1$d MB）。</string>
     <string name="file_manager_unable_to_prepare">无法准备预览。</string>

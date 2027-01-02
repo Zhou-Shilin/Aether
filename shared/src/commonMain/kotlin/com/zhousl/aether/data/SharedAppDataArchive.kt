@@ -79,7 +79,7 @@ class SharedAppDataManager(
     suspend fun exportJson(): String = encodeSharedAppDataArchive(readArchive())
 
     suspend fun restoreJson(value: String): SharedAppDataRestoreResult {
-        val imported = decodeSharedAppDataArchive(value)
+        val imported = decodeSharedAppDataArchive(value, replacingHistory = true)
         val previous = readArchive()
         return try {
             applyArchive(imported)
@@ -226,20 +226,42 @@ fun encodeSharedAppDataArchive(archive: SharedAppDataArchive): String {
     return SharedAppDataJson.encodeToString(JsonObject.serializer(), root)
 }
 
-fun decodeSharedAppDataArchive(value: String): SharedAppDataArchive {
+fun decodeSharedAppDataArchive(value: String): SharedAppDataArchive =
+    decodeSharedAppDataArchive(value, replacingHistory = false)
+
+internal fun decodeSharedAppDataArchive(value: String, replacingHistory: Boolean): SharedAppDataArchive {
     require(value.isNotBlank()) { "App data backup is empty." }
     val root = runCatching { Json.parseToJsonElement(value).jsonObject }
         .getOrElse { throw IllegalArgumentException("App data backup is not valid JSON.", it) }
     val settingsObject = root["settings"] as? JsonObject ?: JsonObject(emptyMap())
     val settings = parseAndroidAppSettings(settingsObject)
     val providers = root["providerConfigs"] as? JsonArray ?: JsonArray(emptyList())
+    // Permissive archive inspection may show recovery placeholders. Replacement
+    // requires a real messages array for every session, even when intentionally empty.
+    if (replacingHistory) {
+        val source = requireNotNull(root["sessions"] as? JsonArray) { "Missing chat history in app backup." }
+        require(source.all { (it as? JsonObject)?.get("messages") is JsonArray }) {
+            "Incomplete chat history in app backup."
+        }
+    }
     val sessionsJson = root["sessions"] as? JsonArray ?: JsonArray(emptyList())
     val sessions = if (sessionsJson.usesAndroidChatSchema()) {
-        decodeAndroidChatSessions(sessionsJson)
+        decodeAndroidChatSessions(sessionsJson, allowRecovery = !replacingHistory)
     } else {
         runCatching {
             SharedAppDataJson.decodeFromString<List<PersistedChatSession>>(sessionsJson.toString())
-        }.getOrDefault(emptyList())
+        }.getOrElse { error ->
+            if (replacingHistory) throw IllegalArgumentException("Invalid chat history in app backup.", error)
+            emptyList()
+        }
+    }
+    if (replacingHistory) {
+        require(sessions.map { it.id }.toSet().size == sessions.size &&
+            sessions.all { session ->
+                session.id.isNotBlank() && session.messages.all { it.id.isNotBlank() } &&
+                    session.messages.map { it.id }.toSet().size == session.messages.size
+            }
+        ) { "Invalid or duplicate chat identifiers in app backup." }
     }
     val skillBundlesJson = root["skillBundles"] as? JsonArray ?: JsonArray(emptyList())
     val skillBundles = skillBundlesJson.mapNotNull { element ->

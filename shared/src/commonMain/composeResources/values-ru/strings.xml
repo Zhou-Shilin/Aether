@@ -2198,6 +2198,14 @@
     <string name="file_manager_delete_item">Этот объект будет удалён без возможности восстановления.</string>
     <string name="file_manager_failed">Не удалось выполнить операцию с файлом</string>
     <string name="file_manager_unknown_error">Неизвестная ошибка</string>
+    <string name="chat_load_error_title">Не удалось загрузить историю чатов</string>
+    <string name="chat_session_read_failed">Не удалось прочитать этот чат. Попробуйте снова открыть его из списка чатов.</string>
+    <string name="chat_session_read_low_memory">Недостаточно памяти для открытия чата. Перезапустите приложение и попробуйте снова.</string>
+    <string name="chat_history_read_failed">История чатов недоступна. Черновик сохранён в памяти. Повторите попытку перед отправкой или сохранением.</string>
+    <string name="chat_older_read_failed">Не удалось загрузить предыдущие сообщения. Видимые сообщения не изменились.</string>
+    <string name="chat_save_failed">Изменения ещё не сохранены. Повторите попытку перед закрытием приложения.</string>
+    <string name="chat_delete_failed">Не удалось удалить чат. Повторите попытку удаления.</string>
+    <string name="chat_save_error_title">Не удалось сохранить историю чатов</string>
     <string name="common_ok">ОК</string>
     <string name="file_manager_preview_too_large">Файл слишком велик для предпросмотра (максимум %1$d МБ).</string>
     <string name="file_manager_unable_to_prepare">Не удалось подготовить предпросмотр.</string>

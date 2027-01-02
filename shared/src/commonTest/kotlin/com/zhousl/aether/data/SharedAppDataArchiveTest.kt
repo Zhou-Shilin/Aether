@@ -23,6 +23,29 @@ import kotlinx.serialization.json.jsonPrimitive
 
 class SharedAppDataArchiveTest {
     @Test
+    fun replacingHistoryRejectsIncompleteArchivesAndAcceptsAnExplicitEmptyList() {
+        val session = """{"id":"s","title":"Title","preview":"","messages":[]}"""
+        val invalid = listOf(
+            "{}",
+            """{"sessions":[{"id":"s"}]}""",
+            """{"sessions":[{"id":"s","messages":[false]}]}""",
+            """{"sessions":[{"id":"s","messages":[{"id":"m","fromUser":{}}]}]}""",
+            """{"sessions":[{"id":"s","messages":[{"id":"m","author":"User","text":"","attachments":[0]}]}]}""",
+            """{"sessions":[$session,$session]}""",
+        )
+        invalid.forEach { json ->
+            assertFailsWith<IllegalArgumentException> { decodeSharedAppDataArchive(json, replacingHistory = true) }
+        }
+        val empty = decodeSharedAppDataArchive("""{"sessions":[]}""", replacingHistory = true)
+        assertTrue(empty.sessions.isEmpty())
+        val complete = empty.copy(sessions = listOf(PersistedChatSession(
+            "s", "Title", "hi", listOf(PersistedChatMessage("m", "hi", true)),
+        )))
+        val restored = decodeSharedAppDataArchive(encodeSharedAppDataArchive(complete), replacingHistory = true)
+        assertEquals("hi", restored.sessions.single().messages.single().text)
+    }
+
+    @Test
     fun phoneUsePreferencesSurviveCrossPlatformArchive() {
         val archive = decodeSharedAppDataArchive(archiveJson(currentSessionId = "draft", includeSession = false))
         val settings = archive.settings.copy(

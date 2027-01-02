@@ -394,53 +394,39 @@ internal fun AetherViewModel.scheduleFollowUpTourAfterFirstReply() {
 internal fun AetherViewModel.persistCurrentSessionId(sessionId: String) {
         chatStateStore.update(writeIntent = PersistedChatWriteIntent.SelectSession) { persisted ->
             persisted.copy(
-                sessions = persisted.sessions.withMessagesOnlyForSession(sessionId),
+                sessions = persisted.sessions.withMessagesOnlyForSession(sessionId, sessionExecutionManager::isSessionRunning),
                 currentSessionId = sessionId,
             )
         }
-    }
-
-internal suspend fun AetherViewModel.hydrateCurrentSessionMessages(persisted: PersistedChatState): PersistedChatState {
-        val currentSessionId = persisted.currentSessionId.ifBlank { DraftSessionId }
-        if (currentSessionId == DraftSessionId) return persisted
-        val currentSession = persisted.sessions.firstOrNull { it.id == currentSessionId } ?: return persisted
-        if (currentSession.messages.isNotEmpty() || currentSession.messageCount <= 0) return persisted
-        val loadedSession = runCatchingPreservingCancellation {
-            withContext(Dispatchers.IO) {
-                runtime.chatRepository.getSessionTail(currentSessionId)
-            }
-        }.getOrElse { throwable ->
-            if (throwable is CancellationException) throw throwable
-            diagnosticLogger.exception(
-                category = "storage",
-                event = "session_hydration_failed",
-                throwable = throwable,
-                level = "warn",
-                sessionId = currentSessionId,
-            )
-            null
-        } ?: return persisted
-        return persisted.copy(
-            sessions = replaceOrPrependSession(persisted.sessions, loadedSession),
-        )
     }
 
 internal fun AetherViewModel.persistSessionSelection(
-        sessionId: String,
-        loadedSession: ChatSession?,
-    ) {
-        if (loadedSession == null) {
-            persistCurrentSessionId(sessionId)
-            return
+    sessionId: String,
+    loadedSession: ChatSession?,
+): PersistedChatState? {
+    val selected = chatStateStore.update(writeIntent = PersistedChatWriteIntent.SelectSession) { persisted ->
+        val existing = persisted.sessions.firstOrNull { it.id == sessionId }
+        if (sessionId != DraftSessionId && (existing == null || loadedSession == null)) return@update persisted
+        val sessions = persisted.sessions.map { session ->
+            if (session.id != sessionId || !session.hasUnloadedHistory()) session else {
+                // Keep concurrent title/model changes and install only the newly read window.
+                val page = checkNotNull(loadedSession)
+                session.copy(
+                    metadataOnly = false,
+                    messages = page.messages,
+                    messageCount = page.messageCount,
+                    loadedFromPosition = page.loadedFromPosition,
+                    lastMessageAtMillis = page.lastMessageAtMillis,
+                )
+            }
         }
-        chatStateStore.update(writeIntent = PersistedChatWriteIntent.SelectSession) { persisted ->
-            persisted.copy(
-                sessions = replaceOrPrependSession(persisted.sessions, loadedSession)
-                    .withMessagesOnlyForSession(sessionId),
-                currentSessionId = sessionId,
-            )
-        }
+        persisted.copy(
+            sessions = sessions.withMessagesOnlyForSession(sessionId, sessionExecutionManager::isSessionRunning),
+            currentSessionId = sessionId,
+        )
     }
+    return selected.takeIf { it.currentSessionId == sessionId }
+}
 
 internal fun AetherViewModel.replaceOrPrependSession(
         sessions: List<ChatSession>,
@@ -453,14 +439,13 @@ internal fun AetherViewModel.replaceOrPrependSession(
         listOf(session) + sessions
     }
 
-internal fun List<ChatSession>.withMessagesOnlyForSession(sessionId: String): List<ChatSession> =
-        map { session ->
-            if (session.id == sessionId) {
-                session
-            } else {
-                session.copy(messages = emptyList(), loadedFromPosition = 0)
-            }
-        }
+internal fun List<ChatSession>.withMessagesOnlyForSession(
+    sessionId: String,
+    keepRunning: (String) -> Boolean = { false },
+): List<ChatSession> = map { session ->
+    if (session.id == sessionId || session.metadataOnly || keepRunning(session.id)) session
+    else session.copy(messages = emptyList(), metadataOnly = true, loadedFromPosition = 0)
+}
 
 internal fun AetherViewModel.replacePersistedChats(
         sessions: List<ChatSession>,
@@ -499,30 +484,27 @@ internal fun AetherViewModel.persistSessionSnapshot(
         }
     }
 
-internal suspend fun AetherViewModel.persistSessionSnapshotAndFlush(
-        session: ChatSession,
-        moveToFront: Boolean = false,
-        currentSessionId: String? = null,
-    ) {
-        chatStateStore.updateAndFlush { persisted ->
-            val currentIndex = persisted.sessions.indexOfFirst { it.id == session.id }
-            val updatedSessions = persisted.sessions.toMutableList().apply {
-                if (currentIndex >= 0) {
-                    removeAt(currentIndex)
-                }
-                val insertIndex = when {
-                    moveToFront -> 0
-                    currentIndex >= 0 -> currentIndex.coerceAtMost(size)
-                    else -> 0
-                }
-                add(insertIndex, session)
-            }
-            persisted.copy(
-                sessions = updatedSessions,
-                currentSessionId = currentSessionId ?: persisted.currentSessionId,
-            )
-        }
+/** Recheck the exact suffix after the asynchronous workspace lookup.
+ * Older pages may have been prepended, but an edit, send or branch switch
+ * must invalidate a deletion based on the previous conversation.
+ */
+internal fun PersistedChatState.afterHistoryDeletion(expected: ChatSession, trimFrom: Int?): PersistedChatState? {
+    val current = sessions.firstOrNull { it.id == expected.id } ?: return null
+    if (current.messageCount != expected.messageCount || current.lastMessageAtMillis != expected.lastMessageAtMillis ||
+        current.metadataOnly != expected.metadataOnly || current.loadedFromPosition > expected.loadedFromPosition ||
+        current.messages.drop(expected.loadedFromPosition - current.loadedFromPosition) != expected.messages
+    ) return null
+    if (trimFrom == null || (trimFrom == 0 && !expected.hasOlderMessages)) {
+        return copy(
+            sessions = sessions.filterNot { it.id == current.id },
+            currentSessionId = if (currentSessionId == current.id) DraftSessionId else currentSessionId,
+        )
     }
+    if (trimFrom !in expected.messages.indices || current.hasUnloadedHistory()) return null
+    val kept = current.messages.take(expected.loadedFromPosition + trimFrom - current.loadedFromPosition)
+    val trimmed = current.withMessages(kept)
+    return copy(sessions = sessions.map { if (it.id == current.id) trimmed else it })
+}
 
 internal fun AetherViewModel.persistSessionMutation(
         sessionId: String,
@@ -539,17 +521,15 @@ internal fun AetherViewModel.persistSessionMutation(
         }
     }
 
-internal suspend fun AetherViewModel.persistDeleteSession(
+internal suspend fun AetherViewModel.cleanDeletedSession(
         sessionId: String,
-        sharedWorkspaceFilePaths: Collection<String> = emptyList(),
+        agentFile: String,
+        sharedWorkspaceFilePaths: Collection<String>,
     ) {
-        val agentSession = runCatchingPreservingCancellation {
-            runtime.chatRepository.getAgentSessionMetadata(sessionId)
-        }.getOrNull()
         runCatchingPreservingCancellation {
             runtime.piKernelBridge.closeSession(
                 sessionId = sessionId,
-                sessionFile = agentSession?.jsonlPath.orEmpty(),
+                sessionFile = agentFile,
                 deleteFile = true,
             )
         }.onFailure { throwable ->
@@ -565,19 +545,6 @@ internal suspend fun AetherViewModel.persistDeleteSession(
             .map(String::trim)
             .filter(String::isNotEmpty)
             .distinct()
-        chatStateStore.updateAndFlush(
-            writeIntent = PersistedChatWriteIntent.DeleteSession,
-        ) { persisted ->
-            val updatedSessions = persisted.sessions.filterNot { it.id == sessionId }
-            persisted.copy(
-                sessions = updatedSessions,
-                currentSessionId = if (persisted.currentSessionId == sessionId) {
-                    DraftSessionId
-                } else {
-                    persisted.currentSessionId
-                },
-            )
-        }
         scheduleSessionRuntimeDataCleanup(
             sessionIds = listOf(sessionId),
             sharedWorkspaceFilePaths = unreferencedSharedWorkspaceFilePaths,

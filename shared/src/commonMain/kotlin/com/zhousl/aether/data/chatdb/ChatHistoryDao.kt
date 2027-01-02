@@ -9,6 +9,12 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 
+data class ChatTurnReferences(
+    val session: ChatAgentSessionEntity,
+    val messageIds: List<String>,
+    val entryIds: List<String>,
+)
+
 @Dao
 interface ChatHistoryDao {
     @Transaction
@@ -59,6 +65,15 @@ interface ChatHistoryDao {
     @Query("SELECT COUNT(*) FROM chat_messages WHERE sessionId = :sessionId AND position >= 0")
     suspend fun getMessageCountForSession(sessionId: String): Int
 
+    @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM chat_messages WHERE sessionId = :sessionId AND position >= 0")
+    suspend fun getActiveMessageEnd(sessionId: String): Int
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM chat_messages
+            WHERE sessionId = :sessionId AND position >= 0 AND position < :beforePosition AND id IN (:ids))
+    """)
+    suspend fun hasMessageInPrefix(sessionId: String, beforePosition: Int, ids: List<String>): Boolean
+
     @Query("SELECT COUNT(*) FROM chat_messages WHERE sessionId = :sessionId AND responseGroupId = :responseGroupId AND position >= :fromPosition")
     suspend fun getMessageCountForResponseGroup(
         sessionId: String,
@@ -69,39 +84,29 @@ interface ChatHistoryDao {
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND position >= 0 ORDER BY position ASC")
     suspend fun getMessagesForSession(sessionId: String): List<ChatMessageEntity>
 
-    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND position >= 0 ORDER BY position DESC LIMIT :limit")
-    suspend fun getLatestMessagesForSession(
-        sessionId: String,
-        limit: Int,
-    ): List<ChatMessageEntity>
+    @Query("""
+        SELECT MIN(position) FROM chat_messages WHERE sessionId = :sessionId AND position >= 0
+        AND responseGroupId = (SELECT responseGroupId FROM chat_messages
+            WHERE sessionId = :sessionId AND position = :position AND responseGroupId != '')
+    """)
+    suspend fun firstPositionInResponseGroup(sessionId: String, position: Int): Int?
 
-    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND position >= 0 AND position < :beforePosition ORDER BY position DESC LIMIT :limit")
-    suspend fun getMessagesForSessionBeforePosition(
-        sessionId: String,
-        beforePosition: Int,
-        limit: Int,
-    ): List<ChatMessageEntity>
-
-    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND responseGroupId = :responseGroupId AND position >= 0 AND position < :beforePosition ORDER BY position ASC")
-    suspend fun getEarlierMessagesForResponseGroup(
-        sessionId: String,
-        responseGroupId: String,
-        beforePosition: Int,
-    ): List<ChatMessageEntity>
-
-    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND position >= :fromPosition AND position < :toPosition ORDER BY position ASC")
-    suspend fun getMessagesForSessionInPositionRange(
+    @Query("""
+        SELECT sessionId, id, position, author, text, createdAtMillis, responseGroupId,
+               displayKind, messageSchemaVersion, hasUsageStatistics, isIncomplete,
+               CASE WHEN length(CAST(messageJson AS BLOB)) <= :maxBytes THEN messageJson ELSE '' END AS messageJson
+        FROM chat_messages WHERE sessionId = :sessionId AND position >= :fromPosition AND position < :toPosition
+        ORDER BY position ASC
+    """)
+    suspend fun getBoundedMessageRows(
         sessionId: String,
         fromPosition: Int,
         toPosition: Int,
+        maxBytes: Int,
     ): List<ChatMessageEntity>
 
-    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND position >= :fromPosition ORDER BY position ASC LIMIT :limit")
-    suspend fun getMessageBatchForSession(
-        sessionId: String,
-        fromPosition: Int,
-        limit: Int,
-    ): List<ChatMessageEntity>
+    @Query("SELECT messageJson = :json FROM chat_messages WHERE sessionId = :sessionId AND id = :messageId")
+    suspend fun hasExactMessageJson(sessionId: String, messageId: String, json: String): Boolean
 
     @Query("SELECT id FROM chat_messages WHERE sessionId = :sessionId AND position >= :fromPosition")
     suspend fun getActiveMessageIdsFromPosition(
@@ -115,16 +120,16 @@ interface ChatHistoryDao {
         beforePosition: Int,
     ): String?
 
-    @Query("SELECT * FROM chat_messages WHERE hasUsageStatistics = 1 AND position >= 0 ORDER BY sessionId ASC, position ASC")
-    suspend fun getUsageStatisticsMessages(): List<ChatMessageEntity>
-
     suspend fun getLatestAlignedMessagesForSession(
         sessionId: String,
         limit: Int = DefaultInitialTailMessageLimit,
+        expectedCount: Int? = null,
     ): List<ChatMessageEntity> {
-        if (limit <= 0) return emptyList()
-        val tail = getLatestMessagesForSession(sessionId, limit).asReversed()
-        return prependSplitResponseGroupPrefix(sessionId, tail)
+        val count = expectedCount ?: getMessageCountForSession(sessionId)
+        // Positions are unique. A gap before the first page would otherwise
+        // make COUNT(*) exclude a real message at the end of the conversation.
+        check(getActiveMessageEnd(sessionId) == count) { "Incomplete chat history." }
+        return getOlderAlignedMessagesForSession(sessionId, count, limit)
     }
 
     suspend fun getOlderAlignedMessagesForSession(
@@ -132,40 +137,12 @@ interface ChatHistoryDao {
         beforePosition: Int,
         limit: Int = DefaultOlderMessagePageSize,
     ): List<ChatMessageEntity> {
-        if (beforePosition <= 0 || limit <= 0) return emptyList()
-        val page = getMessagesForSessionBeforePosition(sessionId, beforePosition, limit).asReversed()
-        return prependSplitResponseGroupPrefix(sessionId, page)
-    }
-
-    private suspend fun prependSplitResponseGroupPrefix(
-        sessionId: String,
-        entities: List<ChatMessageEntity>,
-    ): List<ChatMessageEntity> {
-        val first = entities.firstOrNull() ?: return entities
-        val responseGroupId = first.responseGroupId?.takeIf(String::isNotBlank) ?: return entities
-        if (first.position <= 0) return entities
-        val groupPrefix = getEarlierMessagesForResponseGroup(
-            sessionId = sessionId,
-            responseGroupId = responseGroupId,
-            beforePosition = first.position,
-        )
-        return if (groupPrefix.isEmpty()) entities else groupPrefix + entities
-    }
-
-    suspend fun getAllMessagesForSessionBatched(
-        sessionId: String,
-        batchSize: Int = ChatHistoryMessageReadBatchSize,
-    ): List<ChatMessageEntity> {
-        val result = ArrayList<ChatMessageEntity>()
-        var nextPosition = 0
-        while (true) {
-            val batch = getMessageBatchForSession(sessionId, nextPosition, batchSize)
-            if (batch.isEmpty()) break
-            result.addAll(batch)
-            if (batch.size < batchSize) break
-            nextPosition = batch.last().position + 1
-        }
-        return result
+        require(limit > 0)
+        if (beforePosition <= 0) return emptyList()
+        val start = (beforePosition - limit).coerceAtLeast(0)
+        // Include intervening rows as well, e.g. a steering message inside a response group.
+        val aligned = if (start == 0) 0 else firstPositionInResponseGroup(sessionId, start) ?: start
+        return readMessageRange(sessionId, aligned, beforePosition) { it }
     }
 
     @Query("""
@@ -211,27 +188,19 @@ interface ChatHistoryDao {
     suspend fun getMessageSummariesForSession(sessionId: String): List<ChatMessageSummaryEntity> =
         observeMessageSummariesForSession(sessionId).first()
 
-    @Query("""
-        SELECT length(messageJson)
-        FROM chat_messages
-        WHERE sessionId = :sessionId AND id = :messageId
-    """)
-    suspend fun getMessageJsonLength(
-        sessionId: String,
-        messageId: String,
-    ): Int?
+    @Query("SELECT length(CAST(messageJson AS BLOB)) FROM chat_messages WHERE sessionId = :sessionId AND id = :messageId")
+    suspend fun getMessageJsonByteLength(sessionId: String, messageId: String): Int?
 
     @Query("""
-        SELECT substr(messageJson, :start, :length)
-        FROM chat_messages
-        WHERE sessionId = :sessionId AND id = :messageId
+        SELECT substr(CAST(messageJson AS BLOB), :start, :length)
+        FROM chat_messages WHERE sessionId = :sessionId AND id = :messageId
     """)
-    suspend fun getMessageJsonChunk(
+    suspend fun getMessageJsonBytes(
         sessionId: String,
         messageId: String,
         start: Int,
         length: Int,
-    ): String?
+    ): ByteArray?
 
     @Query("""
         SELECT DISTINCT path
@@ -275,6 +244,24 @@ interface ChatHistoryDao {
     @Upsert
     suspend fun upsertAgentMessageRefs(refs: List<ChatAgentMessageRefEntity>)
 
+    @Transaction
+    suspend fun saveTurnReferences(turn: ChatTurnReferences) {
+        val session = turn.session
+        val id = session.chatSessionId
+        if (getSession(id) == null) return
+        if (session.piSessionId.isNotBlank() && session.jsonlPath.isNotBlank()) {
+            upsertAgentSession(session)
+            // An upsert hitting another row's unique piSessionId can update
+            // zero rows without throwing. Never attach entries to that session.
+            check(getAgentSession(id) == session) { "Pi session mapping was not saved." }
+        }
+        val entries = turn.entryIds.map(String::trim).filter(String::isNotEmpty).distinct()
+        val refs = turn.messageIds.map(String::trim).filter(String::isNotEmpty).distinct().flatMap { messageId ->
+            entries.mapIndexed { ordinal, entryId -> ChatAgentMessageRefEntity(id, messageId, entryId, ordinal) }
+        }
+        if (refs.isNotEmpty()) upsertAgentMessageRefs(refs)
+    }
+
     @Query("UPDATE chat_sessions SET selectedModelKey = :selectedModelKey WHERE id = :sessionId")
     suspend fun updateSelectedModelKey(sessionId: String, selectedModelKey: String)
 
@@ -301,6 +288,18 @@ interface ChatHistoryDao {
         basePosition: Int = 0,
     ) {
         val canonical = canonicalActiveChatMessages(sessionId, messages, basePosition = basePosition)
+        val existingCount = getMessageCountForSession(sessionId)
+        check(basePosition <= existingCount) { "Cannot write a suffix without its stored prefix." }
+        if (basePosition > 0) {
+            check(getActiveMessageEnd(sessionId) == existingCount) { "Incomplete chat history." }
+            // Upserting an ID that also belongs to the prefix would move that
+            // row, leaving a hole and detaching the original attachment refs.
+            canonical.chunked(ChatHistoryAgentRefSyncChunkSize).forEach { batch ->
+                check(!hasMessageInPrefix(sessionId, basePosition, batch.map(ChatMessageEntity::id))) {
+                    "Cannot move an unread message into the loaded suffix."
+                }
+            }
+        }
         val retainedMessageIds = retainedAgentMessageIds + canonical.map(ChatMessageEntity::id)
         if (basePosition == 0) {
             // Retain branch-only IDs from the snapshot; they have no row in chat_messages.
@@ -323,15 +322,21 @@ interface ChatHistoryDao {
                 .chunked(ChatHistoryAgentRefSyncChunkSize)
                 .forEach { batch -> deleteAgentMessageRefsForMessages(sessionId, batch) }
         }
-        val existingCount = getMessageCountForSession(sessionId)
         val canonicalEndPosition = basePosition + canonical.size
         var firstChangedPosition: Int? = null
         for (offset in canonical.indices step ChatHistoryMessageSyncChunkSize) {
             val endOffset = minOf(offset + ChatHistoryMessageSyncChunkSize, canonical.size)
             val startPosition = basePosition + offset
             val endPosition = basePosition + endOffset
-            val existingBatch = getMessagesForSessionInPositionRange(sessionId, startPosition, endPosition)
             val incomingBatch = canonical.subList(offset, endOffset)
+            val existingBatch = getBoundedMessageRows(sessionId, startPosition, endPosition, InlineMessageBytes)
+                .mapIndexed { index, stored ->
+                    // Do not materialize a large legacy row just to compare it with the compact replacement.
+                    val incoming = incomingBatch[index]
+                    if (stored.messageJson.isEmpty() && stored.id == incoming.id &&
+                        hasExactMessageJson(sessionId, stored.id, incoming.messageJson)
+                    ) stored.copy(messageJson = incoming.messageJson) else stored
+                }
             firstChangedPosition = firstChangedMessagePosition(existingBatch, incomingBatch, startPosition)
             if (firstChangedPosition != null) break
         }

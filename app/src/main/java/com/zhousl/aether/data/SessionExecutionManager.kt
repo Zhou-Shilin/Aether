@@ -7,6 +7,8 @@ import com.zhousl.aether.AetherNotificationController
 import com.zhousl.aether.AppForegroundTracker
 import com.zhousl.aether.runtime.RuntimeRouter
 import com.zhousl.aether.runtime.RuntimeShellTool
+import com.zhousl.aether.data.chatdb.ChatAgentSessionEntity
+import com.zhousl.aether.data.chatdb.ChatTurnReferences
 import com.zhousl.aether.data.pi.PiAgentRunner
 import com.zhousl.aether.data.pi.PiCompletionClient
 import com.zhousl.aether.data.pi.PiKernelBridge
@@ -20,6 +22,7 @@ import com.zhousl.aether.ui.AssistantResponseBlock
 import com.zhousl.aether.ui.ChatAttachment
 import com.zhousl.aether.ui.ChatMessage
 import com.zhousl.aether.ui.ChatSession
+import com.zhousl.aether.ui.hasUnloadedHistory
 import com.zhousl.aether.ui.ChatToolInvocation
 import com.zhousl.aether.ui.ChatUsageStatistics
 import com.zhousl.aether.ui.MessageDisplayKind
@@ -142,6 +145,7 @@ data class SessionTurnRequest(
     val providerConfigs: List<LlmProviderConfig> = emptyList(),
     val forkPiSession: Boolean = false,
     val piBranchMessageId: String? = null,
+    val loadedFromPosition: Int = 0,
 )
 
 data class SessionTurnEvent(
@@ -296,7 +300,7 @@ class SessionExecutionManager(
             return
         }
         val handle = SessionExecutionHandle(sessionId = request.sessionId)
-        handle.replaceRetainedMessages(request.requestMessages)
+        handle.replaceRetainedMessages(request.requestMessages, request.loadedFromPosition)
         if (executionHandles.putIfAbsent(request.sessionId, handle) != null) return
 
         val validationError = validateRequest(request)
@@ -464,17 +468,25 @@ class SessionExecutionManager(
         var agentModeEnabled = false
         var chromeEnabled = false
 
-        val persistedSessionWithMessages = chatRepository.getSessionWithMessages(sessionId)
-
-        chatStateStore.updateAndFlush { persisted ->
+        // A task may run before startup finishes or while a conversation is being deleted.
+        chatStateStore.flush()
+        val original = chatStateStore.state.value.sessions.firstOrNull { it.id == sessionId }
+        val page = if (original?.hasUnloadedHistory() == true) {
+            chatStateStore.readForTurn { chatRepository.getSessionTail(sessionId) }.getOrNull() ?: return false
+        } else null
+        var requestOffset = 0
+        chatStateStore.updateIf { persisted ->
+            if (isSessionRunning(sessionId)) return@updateIf null
             val updatedSessions = persisted.sessions.toMutableList()
             val existingIndex = updatedSessions.indexOfFirst { it.id == sessionId }
+            if (existingIndex < 0 && original != null) return@updateIf null
             val updatedSession = if (existingIndex >= 0) {
                 val existing = updatedSessions.removeAt(existingIndex)
-                val baseMessages = existing.messages.ifEmpty {
-                    persistedSessionWithMessages?.messages.orEmpty()
-                }
-                existing.withDerivedMessages(baseMessages + userMessage)
+                val loaded = if (existing.hasUnloadedHistory()) {
+                    if (page == null || existing.messageCount != page.messageCount) return@updateIf null
+                    existing.copy(metadataOnly = false, messages = page.messages, loadedFromPosition = page.loadedFromPosition)
+                } else existing
+                loaded.withDerivedMessages(loaded.messages + userMessage)
             } else {
                 ChatSession(
                     id = sessionId,
@@ -486,6 +498,7 @@ class SessionExecutionManager(
                 )
             }
             selectedModelKey = updatedSession.selectedModelKey
+            requestOffset = updatedSession.loadedFromPosition
             requestMessages = updatedSession.messages
             selectedSkillIds = updatedSession.selectedSkillIds
             activeSkills = updatedSession.activeSkills
@@ -493,11 +506,10 @@ class SessionExecutionManager(
             agentModeEnabled = updatedSession.agentModeEnabled
             chromeEnabled = updatedSession.chromeEnabled
             updatedSessions.add(0, updatedSession)
-            persisted.copy(
-                sessions = updatedSessions,
-                currentSessionId = sessionId,
-            )
-        }
+            persisted.copy(sessions = updatedSessions)
+        } ?: return false
+        chatStateStore.flush()
+        if (requestMessages.isEmpty() || chatStateStore.state.value.sessions.none { it.id == sessionId }) return false
 
         startTurn(
             SessionTurnRequest(
@@ -509,6 +521,7 @@ class SessionExecutionManager(
                     fallbackModelKey = resolveDefaultChatModelKey(settings, providerConfigs),
                 ),
                 requestMessages = requestMessages,
+                loadedFromPosition = requestOffset,
                 selectedSkillIds = selectedSkillIds,
                 activeSkills = activeSkills,
                 activeMcpServerIds = activeMcpServerIds,
@@ -532,7 +545,7 @@ class SessionExecutionManager(
                 lastCompletion = executeTurn(
                     handle = handle,
                     request = nextRequest,
-                )
+                ) ?: break
                 if (handle.pauseRequested) break
                 promoteRemainingSteersToQueue(handle)
                 if (handle.pauseRequested) break
@@ -582,7 +595,7 @@ class SessionExecutionManager(
     private suspend fun executeTurn(
         handle: SessionExecutionHandle,
         request: SessionTurnRequest,
-    ): CompletionSummary {
+    ): CompletionSummary? {
         val turnStartedAtMillis = System.currentTimeMillis()
         val turnId = "turn-$turnStartedAtMillis"
         val responseIdentity = activateAssistantResponse(handle)
@@ -661,8 +674,10 @@ class SessionExecutionManager(
                 sessionId = handle.sessionId,
                 mode = request.settings.agentWorkspaceMode,
             )
-            val agentSessionMetadata = chatRepository.getAgentSessionMetadata(handle.sessionId)
-                ?.takeIf { metadata -> validateAgentSessionFile(metadata.piSessionId, metadata.jsonlPath) }
+            if (runCatchingPreservingCancellation { chatStateStore.flush() }.isFailure) return null
+            val agentSessionMetadata = chatStateStore.readForTurn {
+                chatRepository.getAgentSessionMetadata(handle.sessionId)
+            }.getOrElse { return null }?.takeIf { validateAgentSessionFile(it.piSessionId, it.jsonlPath) }
             val activeRuntimeId = LocalRuntimeId.fromStorage(agentSessionMetadata?.runtime)
                 ?: runtimeRouter.runtimeFor(request.settings, null)?.id
                 ?: request.settings.defaultRuntimeId
@@ -703,43 +718,43 @@ class SessionExecutionManager(
             val isReasoningModel = modelKey in cachedReasoningModels
             val modelsDevThinkingLevels = settingsRepository.loadThinkingCatalogCache()[modelKey]
             val modelsDevLimits = settingsRepository.loadModelLimitsCache()[modelKey]
-            val liveLoadedFromPosition = chatStateStore.state.value.sessions
-                .firstOrNull { it.id == handle.sessionId }
-                ?.loadedFromPosition
-                ?.coerceAtLeast(0)
-                ?: 0
-            val effectivePiBranchMessageId = request.piBranchMessageId ?: if (
-                request.forkPiSession && liveLoadedFromPosition > 0
-            ) {
-                chatRepository.getLastActiveMessageIdBeforePosition(
-                    sessionId = handle.sessionId,
-                    beforePosition = liveLoadedFromPosition,
-                )
-            } else {
-                null
-            }
-            val resolvedSessionBranch = if (request.forkPiSession) {
-                com.zhousl.aether.data.pi.PiSessionBranch(
-                    effectivePiBranchMessageId?.let { messageId ->
-                        chatRepository.getAgentMessageEntryIds(handle.sessionId, messageId).lastOrNull()
-                    },
-                )
-            } else {
-                null
-            }
-            val needsFullHistoryForPi = liveLoadedFromPosition > 0 && (
-                agentSessionMetadata == null ||
-                    (resolvedSessionBranch != null && resolvedSessionBranch.entryId.isNullOrBlank())
-                )
-            val fullRequestMessages = if (needsFullHistoryForPi) {
-                val unloadedPrefix = chatRepository.loadAllMessagesBeforePosition(
-                    sessionId = handle.sessionId,
-                    beforePosition = liveLoadedFromPosition,
-                )
-                unloadedPrefix + request.requestMessages
-            } else {
-                request.requestMessages
-            }
+            // Scrolling or switching chats after dispatch must not change this request's prefix.
+            val requestStart = request.loadedFromPosition
+            val (resolvedSessionBranch, fullRequestMessages) = chatStateStore.readForTurn {
+                val effectivePiBranchMessageId = request.piBranchMessageId ?: if (
+                    request.forkPiSession && requestStart > 0
+                ) {
+                    chatRepository.getLastActiveMessageIdBeforePosition(
+                        sessionId = handle.sessionId,
+                        beforePosition = requestStart,
+                    )
+                } else {
+                    null
+                }
+                val resolvedSessionBranch = if (request.forkPiSession) {
+                    com.zhousl.aether.data.pi.PiSessionBranch(
+                        effectivePiBranchMessageId?.let { messageId ->
+                            chatRepository.getAgentMessageEntryIds(handle.sessionId, messageId).lastOrNull()
+                        },
+                    )
+                } else {
+                    null
+                }
+                val needsFullHistoryForPi = requestStart > 0 && (
+                    agentSessionMetadata == null ||
+                        (resolvedSessionBranch != null && resolvedSessionBranch.entryId.isNullOrBlank())
+                    )
+                val fullRequestMessages = if (needsFullHistoryForPi) {
+                    val unloadedPrefix = chatRepository.loadAllMessagesBeforePosition(
+                        sessionId = handle.sessionId,
+                        beforePosition = requestStart,
+                    )
+                    unloadedPrefix + request.requestMessages
+                } else {
+                    request.requestMessages
+                }
+                resolvedSessionBranch to fullRequestMessages
+            }.getOrElse { return null }
             val turnRequestMessages = selectPiTurnRequestMessages(
                 messages = fullRequestMessages,
                 hasValidatedSessionFile = agentSessionMetadata != null,
@@ -994,20 +1009,22 @@ class SessionExecutionManager(
                     )
                 },
             )
-            chatStateStore.flush()
             if (completion.piSessionId.isNotBlank() && completion.piSessionFile.isNotBlank()) {
-                chatRepository.upsertAgentSessionMetadata(
-                    chatSessionId = handle.sessionId,
-                    piSessionId = completion.piSessionId,
-                    jsonlPath = completion.piSessionFile,
-                    runtime = completion.piRuntime,
-                )
-                chatRepository.upsertAgentMessageRefs(
-                    chatSessionId = handle.sessionId,
-                    aetherMessageIds = completion.appendedMessageIds,
-                    piEntryIds = completion.piEntryIds,
+                chatStateStore.recordTurnReferences(
+                    ChatTurnReferences(
+                        session = ChatAgentSessionEntity(
+                            chatSessionId = handle.sessionId,
+                            piSessionId = completion.piSessionId,
+                            jsonlPath = completion.piSessionFile,
+                            runtime = completion.piRuntime,
+                            updatedAtMillis = System.currentTimeMillis(),
+                        ),
+                        messageIds = completion.appendedMessageIds,
+                        entryIds = completion.piEntryIds,
+                    )
                 )
             }
+            if (runCatchingPreservingCancellation { chatStateStore.flush() }.isFailure) return null
             _turnEvents.tryEmit(completion.toTurnEvent(handle.sessionId))
             diagnosticLogger.event(
                 category = "session",
@@ -1050,7 +1067,7 @@ class SessionExecutionManager(
                 )
             }
             if (!handle.pauseFinalized) {
-                chatStateStore.flush()
+                runCatchingPreservingCancellation { chatStateStore.flush() }
                 handle.pauseFinalized = true
                 _turnEvents.tryEmit(completion.toTurnEvent(handle.sessionId))
             }
@@ -1101,7 +1118,7 @@ class SessionExecutionManager(
             baseSettings = currentSettings.value,
             providerConfigs = currentProviderConfigs.value,
         )
-        request?.let { handle.replaceRetainedMessages(it.requestMessages) }
+        request?.let { handle.replaceRetainedMessages(it.requestMessages, it.loadedFromPosition) }
         return request
     }
 
@@ -1214,15 +1231,15 @@ class SessionExecutionManager(
             if (sessionIndex < 0) return@update persisted
 
             val updatedSessions = persisted.sessions.toMutableList()
-            val session = updatedSessions.removeAt(sessionIndex)
-            val currentMessages = session.messages.ifEmpty { baseMessages }
+            val session = updatedSessions.removeAt(sessionIndex).withRetainedWindow(baseMessages)
+            val currentMessages = session.messages
             val messagesWithoutCheckpoint = responseIdentity?.let { identity ->
                 currentMessages.filterNot { it.responseGroupId == identity.responseGroupId }
             } ?: currentMessages
             val updatedSession = session.withDerivedMessages(
                 messagesWithoutCheckpoint + appendedMessages
             )
-            handle?.replaceRetainedMessages(updatedSession.messages)
+            handle?.replaceRetainedMessages(updatedSession.messages, updatedSession.loadedFromPosition)
             sessionTitle = updatedSession.title
             replySummary = updatedSession.preview
             updatedSessions.add(0, updatedSession)
@@ -1334,16 +1351,11 @@ class SessionExecutionManager(
     private fun activateAssistantResponse(handle: SessionExecutionHandle): AssistantResponseIdentity {
         val startedAtMillis = System.currentTimeMillis()
         val turnId = "turn-$startedAtMillis-${UUID.randomUUID().toString().take(8)}"
-        val loadedFromPosition = chatStateStore.state.value.sessions
-            .firstOrNull { it.id == handle.sessionId }
-            ?.loadedFromPosition
-            ?.coerceAtLeast(0)
-            ?: 0
         return AssistantResponseIdentity(
             responseGroupId = "agent-group-$turnId",
             messageIdPrefix = "agent-$turnId",
             createdAtMillis = startedAtMillis,
-            checkpointFromPosition = loadedFromPosition + syncActiveBranches(handle.retainedMessagesSnapshot()).size,
+            checkpointFromPosition = handle.retainedEndPosition(),
         ).also { identity ->
             synchronized(handle.lock) {
                 handle.assistantCheckpointJob?.cancel()
@@ -1624,15 +1636,15 @@ class SessionExecutionManager(
             if (sessionIndex < 0) return@update persisted
 
             val updatedSessions = persisted.sessions.toMutableList()
-            val session = updatedSessions.removeAt(sessionIndex)
-            val currentMessages = session.messages.ifEmpty { handle.retainedMessagesSnapshot() }
+            val session = updatedSessions.removeAt(sessionIndex).withRetainedWindow(handle.retainedMessagesSnapshot())
+            val currentMessages = session.messages
             val messagesWithoutCheckpoint = responseIdentity?.let { identity ->
                 currentMessages.filterNot { it.responseGroupId == identity.responseGroupId }
             } ?: currentMessages
             val updatedSession = session.withDerivedMessages(
                 syncActiveBranches(messagesWithoutCheckpoint + interruptedAssistantMessages + userMessages)
             )
-            handle.replaceRetainedMessages(updatedSession.messages)
+            handle.replaceRetainedMessages(updatedSession.messages, updatedSession.loadedFromPosition)
             updatedSessions.add(
                 0,
                 updatedSession,
@@ -2757,6 +2769,7 @@ class SessionExecutionManager(
         val queuedInputs = ArrayDeque<PendingEnvelope>()
         val steerInputs = ArrayDeque<PendingEnvelope>()
         private var retainedMessages: List<ChatMessage> = emptyList()
+        private var retainedOffset: Int = 0
         private var pendingBlockCounter: Long = 0
         private var reasoningChunkCounter: Long = 0
         private var reasoningTimelineCounter: Long = 0
@@ -2823,8 +2836,11 @@ class SessionExecutionManager(
             retainedMessages
         }
 
-        fun replaceRetainedMessages(messages: List<ChatMessage>) {
+        fun retainedEndPosition(): Int = synchronized(lock) { retainedOffset + retainedMessages.size }
+
+        fun replaceRetainedMessages(messages: List<ChatMessage>, offset: Int) {
             synchronized(lock) {
+                retainedOffset = offset
                 retainedMessages = messages
             }
         }

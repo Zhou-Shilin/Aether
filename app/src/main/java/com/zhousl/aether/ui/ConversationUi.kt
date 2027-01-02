@@ -108,7 +108,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -216,8 +215,8 @@ internal sealed interface ConversationListItem {
     data class AssistantGroup(
         val messages: List<ChatMessage>,
     ) : ConversationListItem {
-        override val key: String = messages.firstOrNull()?.responseGroupId
-            ?: messages.firstOrNull()?.id
+        // A steering message can split one response group into multiple list items.
+        override val key: String = messages.firstOrNull()?.id
             ?: "assistant-group"
     }
 
@@ -324,6 +323,7 @@ fun ConversationScreen(
     isCompacting: Boolean,
     hasOlderMessages: Boolean = false,
     isLoadingOlderMessages: Boolean = false,
+    olderMessagesFailed: Boolean = false,
     onLoadOlderMessages: () -> Unit = {},
     pendingInputs: List<PendingSessionInput>,
     inputValue: String,
@@ -485,41 +485,22 @@ fun ConversationScreen(
     var didInitialBottomScroll by remember(conversationStateKey) {
         mutableStateOf(conversationItems.isNotEmpty())
     }
-    var previousFirstItemKey by remember(conversationStateKey) {
-        mutableStateOf(conversationItems.firstOrNull()?.key)
-    }
-    var previousConversationItemCount by remember(conversationStateKey) {
-        mutableIntStateOf(conversationItems.size)
-    }
-    val latestOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
+    ConversationPagination(
+        listState = listState,
+        items = conversationItems,
+        key = { it.key },
+        hasOlder = hasOlderMessages,
+        loading = isLoadingOlderMessages,
+        failed = olderMessagesFailed,
+        initialScrollComplete = didInitialBottomScroll,
+        onLoadOlder = onLoadOlderMessages,
+    )
 
     suspend fun scrollToConversationBottom() {
         val lastItemIndex = listState.layoutInfo.totalItemsCount - 1
         if (lastItemIndex >= 0) {
             listState.scrollToItem(lastItemIndex)
         }
-    }
-
-    LaunchedEffect(conversationItems) {
-        val newFirstKey = conversationItems.firstOrNull()?.key
-        val prevFirstKey = previousFirstItemKey
-        val prevCount = previousConversationItemCount
-        if (
-            prevFirstKey != null &&
-            newFirstKey != null &&
-            newFirstKey != prevFirstKey &&
-            conversationItems.size > prevCount
-        ) {
-            val shiftedIndex = conversationItems.indexOfFirst { it.key == prevFirstKey }
-            if (shiftedIndex > 0) {
-                listState.scrollToItem(
-                    index = listState.firstVisibleItemIndex + shiftedIndex,
-                    scrollOffset = listState.firstVisibleItemScrollOffset,
-                )
-            }
-        }
-        previousFirstItemKey = newFirstKey
-        previousConversationItemCount = conversationItems.size
     }
 
     LaunchedEffect(listState, shouldAutoFollow, animatedImeBottomPx, composerBodyHeightPx) {
@@ -625,22 +606,7 @@ fun ConversationScreen(
             didInitialBottomScroll = true
         }
     }
-    LaunchedEffect(
-        listState,
-        conversationStateKey,
-        hasOlderMessages,
-        isLoadingOlderMessages,
-        didInitialBottomScroll,
-    ) {
-        if (!hasOlderMessages || isLoadingOlderMessages || !didInitialBottomScroll) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }
-            .distinctUntilChanged()
-            .collect { (firstVisibleIndex, totalItemsCount) ->
-                if (totalItemsCount > 0 && firstVisibleIndex <= 4 && !isLoadingOlderMessages && hasOlderMessages) {
-                    latestOnLoadOlderMessages()
-                }
-            }
-    }
+
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -657,7 +623,7 @@ fun ConversationScreen(
                 )
                 .padding(innerPadding)
         ) {
-            if (messages.isEmpty()) {
+            if (messages.isEmpty() && !hasOlderMessages) {
                 AetherExtensionSlot(
                     slot = AetherExtensionSlotChatEmpty,
                     modifier = Modifier
@@ -690,7 +656,12 @@ fun ConversationScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             AetherExtensionSlot(AetherExtensionSlotChatListStart)
-                            if (isLoadingOlderMessages) {
+                            if (olderMessagesFailed && hasOlderMessages) {
+                                Text(stringResource(R.string.chat_older_read_failed), style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = onLoadOlderMessages) {
+                                    Text(stringResource(R.string.common_retry))
+                                }
+                            } else if (isLoadingOlderMessages) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()

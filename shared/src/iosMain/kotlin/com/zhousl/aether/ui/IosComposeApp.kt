@@ -281,6 +281,8 @@ import com.zhousl.aether.data.chatdb.PersistedAssistantResponseBlockType
 import com.zhousl.aether.data.chatdb.PersistedReasoningSummaryChunk
 import com.zhousl.aether.data.chatdb.PersistedReasoningTrace
 import com.zhousl.aether.data.chatdb.PersistedMessageDisplayKind
+import com.zhousl.aether.data.chatdb.ChatAgentSessionEntity
+import com.zhousl.aether.data.chatdb.ChatTurnReferences
 import com.zhousl.aether.data.chatdb.SharedChatHistoryStore
 import com.zhousl.aether.data.chatdb.SharedDraftSessionId
 import com.zhousl.aether.data.chatdb.PersistedChatSession
@@ -1106,11 +1108,12 @@ fun IosComposeApp(
                 null
             }
         }
-        val sessions = remember { mutableStateListOf<SharedConversationSummary>() }
+        val history = remember(historyStore) { SharedSessionHistory(historyStore) }
+        val sessions = history.summaries
         val initialSession = remember {
             SharedSessionUiState(id = SharedDraftSessionId, isDraft = true)
         }
-        val sessionStates = remember { mutableMapOf<String, SharedSessionUiState>() }
+        val sessionStates = history.states
         var currentSession by remember { mutableStateOf(initialSession) }
         var sessionId by rememberSaveable { mutableStateOf(initialSession.id) }
         val messages = currentSession.messages
@@ -1246,83 +1249,27 @@ fun IosComposeApp(
         suspend fun persistSession(
             target: SharedSessionUiState = currentSession,
             moveToFront: Boolean = false,
-        ) {
-            if (target.isDraft) return
-            val sessionIdToSave = target.id
-            val basePosition = target.loadedFromPosition
-            val messageSnapshot = target.messages.toList()
-            val selectedSkillIdsSnapshot = target.selectedSkillIds.toList()
-            val activeSkillsSnapshot = target.activeSkills.toList()
-            val activeMcpServerIdsSnapshot = target.activeMcpServerIds.toList()
-            val chromeEnabledSnapshot = chromeEnabled
-            val selectedModelKeySnapshot = target.selectedModelKey
-            val titleSnapshot = target.title
-            val hasCustomTitleSnapshot = target.hasCustomTitle
-            target.totalPersistedMessageCount = basePosition + messageSnapshot.size
-            withContext(Dispatchers.Default) {
-                historyStore?.save(
-                    sessionId = sessionIdToSave,
-                    messages = messageSnapshot.toPersistedMessages(),
-                    selectedSkillIds = selectedSkillIdsSnapshot,
-                    activeSkills = activeSkillsSnapshot,
-                    activeMcpServerIds = activeMcpServerIdsSnapshot,
-                    chromeEnabled = chromeEnabledSnapshot,
-                    selectedModelKey = selectedModelKeySnapshot,
-                    titleOverride = titleSnapshot,
-                    hasCustomTitle = hasCustomTitleSnapshot,
-                    basePosition = basePosition,
-                )
-            }
-            val summary = SharedConversationSummary(
-                id = target.id,
-                title = target.title,
-                indicator = when {
-                    target.isWorking -> SharedConversationIndicator.Working
-                    target.hasUnviewedCompletion -> SharedConversationIndicator.UnviewedComplete
-                    else -> SharedConversationIndicator.None
-                },
-            )
-            val index = sessions.indexOfFirst { it.id == target.id }
-            when {
-                index < 0 -> sessions.add(0, summary)
-                moveToFront && index > 0 -> {
-                    sessions.removeAt(index)
-                    sessions.add(0, summary)
-                }
-                else -> sessions[index] = summary
-            }
-        }
+        ): Boolean = history.persist(target, moveToFront, chromeEnabled) { currentSession === target }
 
-        suspend fun loadOlderMessages(target: SharedSessionUiState) {
-            if (target.isDraft || !target.hasOlderMessages || target.isLoadingOlderMessages) return
-            val store = historyStore ?: return
-            val beforePosition = target.loadedFromPosition
-            target.isLoadingOlderMessages = true
-            try {
-                val (newLoadedFromPosition, persistedOlder) = withContext(Dispatchers.Default) {
-                    store.loadOlderMessages(
-                        sessionId = target.id,
-                        beforePosition = beforePosition,
-                    )
-                }
-                if (sessionStates[target.id] !== target && currentSession !== target) return
-                if (target.loadedFromPosition != beforePosition) return
-                val olderMessages = withContext(Dispatchers.Default) {
-                    persistedOlder.map(PersistedChatMessage::toSharedChatMessage).filter { message ->
-                        message.fromUser || message.hasSharedVisibleAssistantWork()
-                    }
-                }
-                if (olderMessages.isNotEmpty()) {
-                    target.messages.addAll(0, olderMessages)
-                }
-                target.loadedFromPosition = newLoadedFromPosition
-                target.totalPersistedMessageCount = maxOf(
-                    target.totalPersistedMessageCount,
-                    newLoadedFromPosition + target.messages.size,
-                )
-            } finally {
-                target.isLoadingOlderMessages = false
-            }
+        suspend fun restoreHistory() {
+            val id = history.restoreIndex() ?: return
+            if (id == SharedDraftSessionId || currentSession !== initialSession ||
+                initialSession.input.isNotEmpty() || initialSession.draftAttachments.isNotEmpty()
+            ) return
+            val draft = initialSession.composerSnapshot()
+            val restored = history.resolve(id) ?: return
+            if (currentSession !== initialSession || initialSession.composerSnapshot() != draft ||
+                !initialSession.isDraft || sessionStates[restored.id] !== restored
+            ) return
+            restored.selectedModelKey = resolveSharedConversationModelKey(
+                selectedModelKey = restored.selectedModelKey,
+                defaultChatModelKey = sharedAppSettings.defaultChatModelKey,
+                options = providerConfigs.availableModelOptions(),
+            )
+            currentSession = restored
+            sessionId = restored.id
+            chromeEnabled = restored.chromeEnabled && capabilities.alpineChrome
+            chromeManager.enabled = chromeEnabled
         }
 
         fun retainEnabledSkillSelections(enabledSkillIds: Set<String>) {
@@ -1491,20 +1438,7 @@ fun IosComposeApp(
         }
 
         LaunchedEffect(settingsStore, historyStore) {
-            val (persistedSettings, initialTitles, initialCurrentSessionId) = coroutineScope {
-                val settingsDeferred = async(Dispatchers.Default) { settingsStore?.load() }
-                val titlesDeferred = async(Dispatchers.Default) {
-                    if (showcaseEnabled) emptyList() else historyStore?.loadSessionTitles().orEmpty()
-                }
-                val currentIdDeferred = async(Dispatchers.Default) {
-                    if (showcaseEnabled) null else historyStore?.loadCurrentSessionId()
-                }
-                Triple(
-                    settingsDeferred.await(),
-                    titlesDeferred.await(),
-                    currentIdDeferred.await(),
-                )
-            }
+            val persistedSettings = withContext(Dispatchers.Default) { settingsStore?.load() }
             persistedSettings?.let { persisted ->
                 sharedAppSettings = persisted.appSettings
                 providerConfigs.clear()
@@ -1568,44 +1502,7 @@ fun IosComposeApp(
                 providerConfigs.addAll(com.zhousl.aether.data.ShowcaseCatalog.providers().filter { demo -> providerConfigs.none { it.id == demo.id } })
                 route = SharedRoute.Chat
             }
-            // Only decode the trailing window of the current session before resolving the first
-            // frame. Older messages paginate on demand as the user scrolls up, and inactive
-            // sessions decode on demand when selected so ultra-long histories never stall launch.
-            sessionStates.clear()
-            sessions.clear()
-            val persistedCurrentSessionId = if (showcaseEnabled) {
-                withContext(Dispatchers.Default) { historyStore?.loadCurrentSessionId() }
-            } else {
-                initialCurrentSessionId
-            }
-            val storedTitles = if (showcaseEnabled) {
-                withContext(Dispatchers.Default) { historyStore?.loadSessionTitles().orEmpty() }
-            } else {
-                initialTitles
-            }
-            val persistedCurrentPage = if (persistedCurrentSessionId == SharedDraftSessionId) {
-                null
-            } else {
-                withContext(Dispatchers.Default) { historyStore?.loadCurrentTail() }
-            }
-            val restored = persistedCurrentPage?.toSharedSessionUiState()?.also { state ->
-                sessionStates[state.id] = state
-            } ?: initialSession
-            restored.selectedModelKey = resolveSharedConversationModelKey(
-                selectedModelKey = if (com.zhousl.aether.data.ShowcaseCatalog.isSession(restored.id)) restored.selectedModelKey else "",
-                defaultChatModelKey = sharedAppSettings.defaultChatModelKey,
-                options = providerConfigs.availableModelOptions(),
-            )
-            sessions += storedTitles.map { (id, title) ->
-                SharedConversationSummary(id, title)
-            }
-            if (!restored.isDraft && sessions.none { it.id == restored.id }) {
-                sessions.add(0, SharedConversationSummary(restored.id, restored.title))
-            }
-            currentSession = restored
-            sessionId = restored.id
-            chromeEnabled = (persistedCurrentPage?.session?.chromeEnabled ?: false) && capabilities.alpineChrome
-            chromeManager.enabled = chromeEnabled
+            restoreHistory()
             startupResolved = true
         }
 
@@ -2031,6 +1928,12 @@ fun IosComposeApp(
                 replayShowcase(target)
                 return
             }
+            if (!history.ready) {
+                history.failure = SharedHistoryFailure.History
+                return
+            }
+            val fromComposer = submissionType != "scheduled" && submissionType != "queue"
+            if (fromComposer) history.selection.cancel()
             val value = rawValue.trim()
             if (value.isEmpty() && attachments.isEmpty()) return
             if (value.equals(SharedCompactCommand, ignoreCase = true)) {
@@ -2039,7 +1942,7 @@ fun IosComposeApp(
             }
             if (target.job?.isActive == true) {
                 target.queuedTurns += SharedPendingTurn(text = value, attachments = attachments)
-                target.input = ""
+                if (fromComposer) target.clearComposerDraft()
                 return
             }
             val modelOptions = providerConfigs.availableModelOptions()
@@ -2065,7 +1968,7 @@ fun IosComposeApp(
                 if (currentSession === target) sessionId = target.id
                 sessions.add(0, SharedConversationSummary(target.id, target.title))
             }
-            val editingIndex = target.editingMessageId.takeIf(String::isNotBlank)?.let { editingId ->
+            val editingIndex = target.editingMessageId.takeIf { fromComposer && it.isNotBlank() }?.let { editingId ->
                 target.messages.indexOfFirst { it.id == editingId && it.fromUser }
             } ?: -1
             val resolvedPiBranchMessageId = piBranchMessageId ?: if (editingIndex >= 0) {
@@ -2100,7 +2003,7 @@ fun IosComposeApp(
                     target.messages += it
                 }
             }
-            target.input = ""
+            if (fromComposer) target.clearComposerDraft()
             if (config == null || !config.isSharedProviderSetupValid()) {
                 val completedAt = platformCurrentTimeMillis()
                 target.messages += SharedChatMessage(
@@ -2142,7 +2045,7 @@ fun IosComposeApp(
             target.job = appScope.launch {
                 val runningJob = currentCoroutineContext()[Job]
                 try {
-                    persistSession(target, moveToFront = true)
+                    if (!persistSession(target, moveToFront = true)) return@launch
                 if (shouldGenerateTitle) generateSessionTitle(target, userMessage, config)
                 extensionManagerRef?.dispatchEvent(
                     event = "before_send",
@@ -2160,6 +2063,7 @@ fun IosComposeApp(
                     },
                     context = extensionContext(target),
                 )
+                val requestStart = target.loadedFromPosition
                 val syncedMessages = target.messages.syncSharedUserBranches()
                 val compactContextIndex = syncedMessages.indexOfLast {
                     it.displayKind == SharedMessageDisplayKind.HiddenContext
@@ -2173,64 +2077,16 @@ fun IosComposeApp(
                         it.id != assistantId && !it.isError && it.isActiveBranch &&
                             it.displayKind != SharedMessageDisplayKind.CompactStatus
                     }
-                val effectivePiBranchMessageId = resolvedPiBranchMessageId ?: if (
-                    shouldResetPiBranch && target.hasOlderMessages
-                ) {
-                    withContext(Dispatchers.Default) {
-                        historyStore?.getLastActiveMessageIdBeforePosition(
-                            sessionId = target.id,
-                            beforePosition = target.loadedFromPosition,
-                        )
-                    }
-                } else {
-                    null
-                }
-                val mappedPiEntryId = effectivePiBranchMessageId?.let { messageId ->
-                    historyStore?.getAgentMessageEntryIds(target.id, messageId)?.lastOrNull()
-                }
-                val resolvedSessionBranch = if (shouldResetPiBranch) {
-                    com.zhousl.aether.data.pi.PiSessionBranch(mappedPiEntryId)
-                } else {
-                    null
-                }
-                val validatedAgentSessionFile = historyStore?.getAgentSessionMetadata(target.id)
-                    ?.takeIf { metadata ->
-                        metadata.piSessionId.isNotBlank() &&
-                            metadata.jsonlPath.isNotBlank() &&
-                            runSharedAppCatching {
-                                val firstLine = runtime.fileSystem
-                                    .readPrefix(metadata.jsonlPath, 4_096L)
-                                    .decodeToString()
-                                    .lineSequence()
-                                    .firstOrNull()
-                                    .orEmpty()
-                                isValidPiSessionHeaderLine(firstLine, metadata.piSessionId)
-                            }.getOrDefault(false)
-                    }
-                    ?.jsonlPath
-                    .orEmpty()
-                val needsFullHistoryForPi = target.hasOlderMessages && (
-                    validatedAgentSessionFile.isBlank() ||
-                        (resolvedSessionBranch != null && resolvedSessionBranch.entryId.isNullOrBlank())
-                    )
-                val fullRequestMessages = if (needsFullHistoryForPi) {
-                    val unloadedPrefix = withContext(Dispatchers.Default) {
-                        historyStore?.loadAllMessagesBeforePosition(
-                            sessionId = target.id,
-                            beforePosition = target.loadedFromPosition,
-                        ).orEmpty().map(PersistedChatMessage::toSharedChatMessage).filter { message ->
-                            !message.isError && message.isActiveBranch &&
-                                message.displayKind != SharedMessageDisplayKind.CompactStatus
-                        }
-                    }
-                    val combined = unloadedPrefix + requestMessages
-                    val fullCompactIndex = combined.indexOfLast {
-                        it.displayKind == SharedMessageDisplayKind.HiddenContext
-                    }
-                    if (fullCompactIndex >= 0) combined.drop(fullCompactIndex) else combined
-                } else {
-                    requestMessages
-                }
+                val (fullRequestMessages, validatedAgentSessionFile, resolvedSessionBranch) = history.prepareTurn(
+                    target, requestStart, requestMessages, resolvedPiBranchMessageId, shouldResetPiBranch,
+                ) { metadata ->
+                    metadata.piSessionId.isNotBlank() && metadata.jsonlPath.isNotBlank() &&
+                        runSharedAppCatching {
+                            val firstLine = runtime.fileSystem.readPrefix(metadata.jsonlPath, 4_096L)
+                                .decodeToString().lineSequence().firstOrNull().orEmpty()
+                            isValidPiSessionHeaderLine(firstLine, metadata.piSessionId)
+                        }.getOrDefault(false)
+                } ?: return@launch
                 analyticsInputCount = fullRequestMessages.size
                 analyticsUserCount = fullRequestMessages.count { it.fromUser }
                 val modelKey = sharedThinkingCatalogKey(config.piProviderId, config.modelId)
@@ -2666,19 +2522,21 @@ fun IosComposeApp(
                 if (target.id != currentSession.id) {
                     target.hasUnviewedCompletion = true
                 }
-                persistSession(target)
+                if (!persistSession(target)) return@launch
                 completedPiTurnResult?.let { result ->
-                    historyStore?.upsertAgentSessionMetadata(
-                        chatSessionId = target.id,
-                        piSessionId = result.piSessionId,
-                        jsonlPath = result.piSessionFile,
-                        runtime = result.piRuntime,
+                    val id = target.id
+                    val refs = ChatTurnReferences(
+                        session = ChatAgentSessionEntity(
+                            chatSessionId = id,
+                            piSessionId = result.piSessionId,
+                            jsonlPath = result.piSessionFile,
+                            runtime = result.piRuntime,
+                            updatedAtMillis = platformCurrentTimeMillis(),
+                        ),
+                        messageIds = listOf(userMessage.id, assistantId),
+                        entryIds = result.piEntryIds,
                     )
-                    historyStore?.upsertAgentMessageRefs(
-                        chatSessionId = target.id,
-                        aetherMessageIds = listOf(userMessage.id, assistantId),
-                        piEntryIds = result.piEntryIds,
-                    )
+                    history.writeMetadata(id, assistantId) { saveTurnReferences(refs) }
                 }
                 extensionManagerRef?.dispatchEvent(
                     event = "turn_complete",
@@ -2738,22 +2596,23 @@ fun IosComposeApp(
             ensureBackgroundExecution(target)
         }
 
-        LaunchedEffect(startupResolved, IosWorkspaceHost.isDuo.collectAsState().value) {
-            if (startupResolved && IosWorkspaceHost.isDuo.value) IosWorkspaceHost.scheduledPrompts.collect { scheduled ->
-                val id = "scheduled-${scheduled.taskId}"
-                val target = sessionStates[id] ?: SharedSessionUiState(
-                    id = id, title = scheduled.title,
-                    selectedModelKey = sharedAppSettings.defaultChatModelKey,
-                ).also {
-                    it.hasCustomTitle = true
-                    sessionStates[id] = it
-                    if (sessions.none { summary -> summary.id == id }) sessions.add(0, SharedConversationSummary(id, scheduled.title))
+        LaunchedEffect(startupResolved, history.ready, IosWorkspaceHost.isDuo.collectAsState().value) {
+            if (startupResolved && history.ready && IosWorkspaceHost.isDuo.value) {
+                IosWorkspaceHost.scheduledPrompts.collect { scheduled ->
+                    val id = "scheduled-${scheduled.taskId}"
+                    val target = history.resolve(id, create = {
+                        SharedSessionUiState(
+                            id = id, title = scheduled.title,
+                            selectedModelKey = sharedAppSettings.defaultChatModelKey,
+                        ).also { it.hasCustomTitle = true }
+                    }) ?: return@collect
+                    startChatTurn(scheduled.prompt, target = target, submissionType = "scheduled")
                 }
-                startChatTurn(scheduled.prompt, target = target, submissionType = "scheduled")
             }
         }
 
         fun createNewSession(useDefaultSkills: Boolean = true): SharedSessionUiState {
+            history.selection.cancel()
             IosAnalytics.capture("conversation started")
             currentSession.clearComposerDraft()
             val inheritedModelKey = resolveSharedConversationModelKey(
@@ -2777,46 +2636,49 @@ fun IosComposeApp(
             currentSession = state
             sessionId = state.id
             appScope.launch {
-                historyStore?.setCurrentSession(state.id)
+                history.rememberSelection(state) { currentSession === state }
             }
             return state
         }
 
-        fun showSession(state: SharedSessionUiState) {
-            currentSession.clearComposerDraft()
+        suspend fun selectSession(id: String): Boolean = history.selection.select {
+            val previous = currentSession
+            if (id == previous.id) return@select true
+            if (!history.ready || id.isBlank()) return@select false
+            val draft = previous.composerSnapshot()
+            val state = history.resolve(id) ?: return@select false
+            if (currentSession !== previous || previous.composerSnapshot() != draft) return@select false
+            previous.clearComposerDraft()
             state.clearComposerDraft()
             currentSession = state
             sessionId = state.id
+            chromeEnabled = state.chromeEnabled && capabilities.alpineChrome
+            chromeManager.enabled = chromeEnabled
             state.hasUnviewedCompletion = false
-            appScope.launch {
-                historyStore?.setCurrentSession(state.id)
-            }
+            appScope.launch { history.rememberSelection(state) { currentSession === state } }
+            true
+        }
+
+        suspend fun deleteConversation(id: String) {
+            val unreferenced = history.delete(id) ?: return
+            if (currentSession.id == id) createNewSession(useDefaultSkills = false)
+            if (IosWorkspaceHost.isDuo.value) com.zhousl.aether.data.AgentComputerStore.remove(id)
+            IosAnalytics.capture("conversation deleted")
+            removeSharedUnreferencedWorkspaceFiles(runtime, unreferenced)
         }
 
         fun exportSession(exportSessionId: String) {
             appScope.launch {
-                val loadedSession = withContext(Dispatchers.Default) {
-                    val inMemory = sessionStates[exportSessionId]
-                    if (inMemory != null && !inMemory.hasOlderMessages) {
-                        val persistedMessages = inMemory.messages.toPersistedMessages()
-                        PersistedChatSession(
-                            id = inMemory.id,
-                            title = inMemory.title,
-                            preview = deriveSharedSessionMetadata(persistedMessages).second,
-                            messages = persistedMessages,
-                            hasCustomTitle = inMemory.hasCustomTitle,
-                            selectedSkillIds = inMemory.selectedSkillIds.toList(),
-                            activeSkills = inMemory.activeSkills.toList(),
-                            activeMcpServerIds = inMemory.activeMcpServerIds.toList(),
-                            chromeEnabled = chromeEnabled,
-                            selectedModelKey = inMemory.selectedModelKey,
-                        )
-                    } else {
-                        historyStore?.load(exportSessionId)
-                    }
-                } ?: return@launch
-                val json = withContext(Dispatchers.Default) {
-                    serializePersistedChatSession(loadedSession)
+                val loadedSession = runSharedAppCatching { history.exportSession(exportSessionId) }.getOrNull()
+                if (loadedSession == null) {
+                    history.failure = SharedHistoryFailure.Session
+                    return@launch
+                }
+                val json = runSharedAppCatching {
+                    withContext(Dispatchers.Default) { serializePersistedChatSession(loadedSession) }
+                }.getOrElse {
+                    transientMessage = sessionExportFailedMessage
+                    return@launch
                 }
                 val fileName = loadedSession.title.sanitizeSharedExportFileName() + ".json"
                 runSharedAppCatching {
@@ -2880,18 +2742,24 @@ fun IosComposeApp(
                         buildJsonObject { put("updated", true) }
                     }
                     "app.sendMessage" -> withContext(Dispatchers.Main) {
+                        if (!history.ready) {
+                            history.failure = SharedHistoryFailure.History
+                            return@withContext buildJsonObject { put("submitted", false) }
+                        }
+                        history.selection.cancel()
+                        val target = currentSession
                         val text = args["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         val mode = args["mode"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         when (mode.lowercase()) {
-                            "queue" -> currentSession.queuedTurns += SharedPendingTurn(text = text)
+                            "queue" -> target.queuedTurns += SharedPendingTurn(text = text)
                             "steer" -> appScope.launch {
                                 val message = SharedChatMessage(text = text, fromUser = true)
-                                if (chatClient.steer(currentSession.id, message.toPiChatMessage())) {
-                                    currentSession.messages += message
-                                    persistSession(currentSession)
+                                if (chatClient.steer(target.id, message.toPiChatMessage()) && sessionStates[target.id] === target) {
+                                    target.messages += message
+                                    persistSession(target)
                                 }
                             }
-                            else -> startChatTurn(text)
+                            else -> startChatTurn(text, target = target)
                         }
                         buildJsonObject { put("submitted", true); put("mode", mode.ifBlank { "send" }) }
                     }
@@ -2917,21 +2785,8 @@ fun IosComposeApp(
                     }
                     "app.selectSession" -> withContext(Dispatchers.Main) {
                         val id = args["session_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val existing = sessionStates[id]
-                        if (existing != null) {
-                            showSession(existing)
-                        } else if (id.isNotBlank() && sessions.any { it.id == id }) {
-                            val page = withContext(Dispatchers.Default) {
-                                historyStore?.loadSessionTail(id)
-                            }
-                            if (page != null && sessions.any { it.id == id }) {
-                                val state = sessionStates[id] ?: page.toSharedSessionUiState().also {
-                                    sessionStates[id] = it
-                                }
-                                showSession(state)
-                            }
-                        }
-                        buildJsonObject { put("selected", currentSession.id == id) }
+                        val selected = selectSession(id)
+                        buildJsonObject { put("selected", selected) }
                     }
                     "app.pauseGeneration" -> withContext(Dispatchers.Main) {
                         val target = args["session_id"]?.jsonPrimitive?.contentOrNull
@@ -3866,7 +3721,7 @@ fun IosComposeApp(
                                     providerConfigs.toList(),
                                     providerConfig?.id.orEmpty(),
                                 )
-                                persistSession()
+                                check(history.ready && persistSession()) { "Chat history is unavailable." }
                                 historyStore?.setCurrentSession(sessionId)
                                 val data = manager.exportJson().encodeToByteArray()
                                 platformServices.exportFile(
@@ -3889,7 +3744,7 @@ fun IosComposeApp(
                                 val manager = checkNotNull(appDataManager) {
                                     "App data storage is unavailable."
                                 }
-                                manager.restoreJson(picked.bytes.decodeToString())
+                                history.replaceHistory { manager.restoreJson(picked.bytes.decodeToString()) }
                             }.onSuccess { restored ->
                                 if (restored != null) {
                                     val persisted = restored.persistedSettings
@@ -4099,6 +3954,7 @@ fun IosComposeApp(
                     onSpeed = { speed -> showcaseSpeed = speed; showcasePlayers[sessionId]?.speed = speed },
                 ) else null) {
                 Box(Modifier.fillMaxSize()) {
+                    val composerOwner = currentSession
                     SharedChatScreen(
                     sessions = sessions.map { summary ->
                         val state = sessionStates[summary.id]
@@ -4185,7 +4041,8 @@ fun IosComposeApp(
                         val selectedSession = currentSession
                         if (!selectedSession.isDraft) {
                             appScope.launch {
-                                historyStore?.updateSelectedModelKey(selectedSession.id, key)
+                                val id = selectedSession.id
+                                history.writeMetadata(id, "model") { updateSelectedModelKey(id, key) }
                             }
                         }
                         val option = modelOptions.findModelOption(key)
@@ -4211,15 +4068,20 @@ fun IosComposeApp(
                     showSessionStats = sharedAppSettings.showChatSessionStats,
                     onDismissStarterPromptHint = { showStarterPromptHint = false },
                     onCancelEdit = {
-                        currentSession.editingMessageId = ""
-                        currentSession.input = ""
+                        history.selection.cancel()
+                        currentSession.clearComposerDraft()
                     },
                     onInputChanged = {
-                        if (it != currentSession.input) showStarterPromptHint = false
+                        if (composerOwner !== currentSession) return@SharedChatScreen
+                        if (it != currentSession.input) {
+                            history.selection.cancel()
+                            showStarterPromptHint = false
+                        }
                         currentSession.input = it
                         scheduleExtensionDraftRefresh()
                     },
                     onSend = { attachments ->
+                        if (composerOwner !== currentSession) return@SharedChatScreen
                         showStarterPromptHint = false
                         startChatTurn(currentSession.input, attachments)
                     },
@@ -4237,8 +4099,8 @@ fun IosComposeApp(
                         )
                         val branched = createEditedSharedMessageBranch(messages, plan.userMessage.id, replacement)
                             ?: return@SharedChatScreen
-                        currentSession.editingMessageId = ""
-                        currentSession.input = ""
+                        history.selection.cancel()
+                        currentSession.clearComposerDraft()
                         messages.clear()
                         messages.addAll(branched)
                         startChatTurn(
@@ -4265,8 +4127,8 @@ fun IosComposeApp(
                         )
                         val updated = createEditedSharedMessageBranch(messages, messageId, replacement)
                             ?: return@SharedChatScreen
-                        currentSession.editingMessageId = ""
-                        currentSession.input = ""
+                        history.selection.cancel()
+                        currentSession.clearComposerDraft()
                         messages.clear()
                         messages.addAll(updated)
                         startChatTurn(
@@ -4285,7 +4147,8 @@ fun IosComposeApp(
                         val value = target.input.trim()
                         if (value.isNotBlank() || attachments.isNotEmpty()) {
                             if (target.isWorking) {
-                                target.input = ""
+                                history.selection.cancel()
+                                target.clearComposerDraft()
                                 target.queuedTurns += SharedPendingTurn(
                                     text = value,
                                     attachments = attachments,
@@ -4303,23 +4166,28 @@ fun IosComposeApp(
                         }
                         val index = messages.indexOfFirst { it.id == messageId && it.fromUser }
                         if (index >= 0) {
+                            history.selection.cancel()
+                            currentSession.clearComposerDraft()
+                            currentSession.draftAttachments.addAll(messages[index].attachments)
                             currentSession.input = messages[index].text
                             currentSession.editingMessageId = messageId
                         }
                     },
                     onSelectUserBranch = { messageId, branchIndex ->
-                        if (currentSession.isWorking) return@SharedChatScreen
+                        val target = currentSession
+                        if (target.isWorking) return@SharedChatScreen
                         switchSharedUserMessageBranch(messages, messageId, branchIndex)?.let { updated ->
+                            history.selection.cancel()
                             messages.clear()
                             messages.addAll(updated)
-                            appScope.launch { persistSession() }
+                            appScope.launch { persistSession(target) }
                         }
                     },
                     onDeleteMessage = { messageId ->
                         if (!currentSession.isWorking) {
                             val targetIndex = messages.indexOfFirst { it.id == messageId }
                             if (targetIndex >= 0) {
-                            val targetMessage = messages[targetIndex]
+                                val targetMessage = messages[targetIndex]
                                 val trimIndex = if (
                                     !targetMessage.fromUser && targetMessage.responseGroupId.isNotBlank()
                                 ) {
@@ -4331,34 +4199,24 @@ fun IosComposeApp(
                                 }
                                 val targetSession = currentSession
                                 val removedMessageIds = messages.drop(trimIndex).map { it.id }
-                                while (messages.size > trimIndex) messages.removeAt(messages.lastIndex)
-                                targetSession.editingMessageId = ""
-                                targetSession.input = ""
-                                val sessionEmptyAfterDelete =
-                                    messages.isEmpty() && !targetSession.hasOlderMessages
-                                if (sessionEmptyAfterDelete) {
-                                    sessionStates.remove(targetSession.id)
-                                    sessions.removeAll { it.id == targetSession.id }
-                                    createNewSession(useDefaultSkills = false)
-                                }
-                                appScope.launch {
-                                    if (sessionEmptyAfterDelete) {
-                                        val unreferencedPaths = historyStore
-                                            ?.getUnreferencedWorkspaceFilePathsForDeletedSession(targetSession.id)
-                                            .orEmpty()
-                                        historyStore?.delete(targetSession.id)
-                                        removeSharedUnreferencedWorkspaceFiles(runtime, unreferencedPaths)
-                                    } else {
-                                        val unreferencedPaths = historyStore
-                                            ?.getUnreferencedWorkspaceFilePathsForDeletedMessages(
+                                history.selection.cancel()
+                                if (trimIndex == 0 && !targetSession.hasOlderMessages) {
+                                    appScope.launch { deleteConversation(targetSession.id) }
+                                } else {
+                                    while (messages.size > trimIndex) messages.removeAt(messages.lastIndex)
+                                    targetSession.clearComposerDraft()
+                                    appScope.launch {
+                                        val paths = runSharedAppCatching {
+                                            historyStore?.getUnreferencedWorkspaceFilePathsForDeletedMessages(
                                                 sessionId = targetSession.id,
                                                 messageIds = removedMessageIds,
                                             ).orEmpty()
-                                        persistSession(targetSession)
+                                        }.getOrDefault(emptyList())
+                                        if (!persistSession(targetSession)) return@launch
                                         if (targetSession.messages.isEmpty() && targetSession.hasOlderMessages) {
-                                            loadOlderMessages(targetSession)
+                                            history.loadOlder(targetSession)
                                         }
-                                        removeSharedUnreferencedWorkspaceFiles(runtime, unreferencedPaths)
+                                        removeSharedUnreferencedWorkspaceFiles(runtime, paths)
                                     }
                                 }
                             }
@@ -4392,36 +4250,16 @@ fun IosComposeApp(
                         createNewSession()
                     },
                     onSessionSelected = { selectedId ->
-                        if (selectedId != sessionId) {
-                            showStarterPromptHint = false
-                            val loaded = sessionStates[selectedId]
-                            if (loaded != null) {
-                                showSession(loaded)
-                            } else {
-                                appScope.launch {
-                                    val page = withContext(Dispatchers.Default) {
-                                        historyStore?.loadSessionTail(selectedId)
-                                    } ?: return@launch
-                                    val listedSummary = sessions.firstOrNull { it.id == selectedId }
-                                        ?: return@launch
-                                    val state = sessionStates[selectedId]
-                                        ?: page.toSharedSessionUiState().also { restoredState ->
-                                            if (listedSummary.title != restoredState.title) {
-                                                restoredState.title = listedSummary.title
-                                                restoredState.hasCustomTitle = true
-                                            }
-                                            sessionStates[selectedId] = restoredState
-                                        }
-                                    showSession(state)
-                                }
-                            }
+                        appScope.launch {
+                            if (selectSession(selectedId)) showStarterPromptHint = false
                         }
                     },
                     hasOlderMessages = currentSession.hasOlderMessages,
                     isLoadingOlderMessages = currentSession.isLoadingOlderMessages,
+                    olderMessagesFailed = currentSession.olderMessagesFailed,
                     onLoadOlderMessages = {
                         val target = currentSession
-                        appScope.launch { loadOlderMessages(target) }
+                        appScope.launch { history.loadOlder(target) }
                     },
                     onRenameSession = { selectedId, title ->
                         val normalizedTitle = title.trim().take(80)
@@ -4434,7 +4272,7 @@ fun IosComposeApp(
                         if (index >= 0) {
                             sessions[index] = sessions[index].copy(title = normalizedTitle)
                         }
-                        appScope.launch { historyStore?.rename(selectedId, normalizedTitle) }
+                        appScope.launch { history.writeMetadata(selectedId, "title") { rename(selectedId, normalizedTitle) } }
                     },
                     onDeleteSession = { selectedId ->
                         val selectedState = sessionStates[selectedId]
@@ -4442,20 +4280,7 @@ fun IosComposeApp(
                             transientMessage = pauseBeforeDeletingSessionMessage
                             return@SharedChatScreen
                         }
-                        sessionStates.remove(selectedId)
-                        sessions.removeAll { it.id == selectedId }
-                        if (sessionId == selectedId) {
-                            createNewSession(useDefaultSkills = false)
-                        }
-                        appScope.launch {
-                            val unreferencedPaths = historyStore
-                                ?.getUnreferencedWorkspaceFilePathsForDeletedSession(selectedId)
-                                .orEmpty()
-                            if (IosWorkspaceHost.isDuo.value) com.zhousl.aether.data.AgentComputerStore.remove(selectedId)
-                            historyStore?.delete(selectedId)
-                            IosAnalytics.capture("conversation deleted")
-                            removeSharedUnreferencedWorkspaceFiles(runtime, unreferencedPaths)
-                        }
+                        appScope.launch { deleteConversation(selectedId) }
                     },
                     onExportSession = ::exportSession,
                     onOpenSettings = ::openSettings,
@@ -4521,6 +4346,26 @@ fun IosComposeApp(
                 },
                 onDecline = { platformServices.terminateApplication() },
             )
+        } else if (history.failure != null) {
+            history.failure?.let { failure ->
+                SharedChatHistoryAlert(
+                    failure = failure,
+                    dismiss = { history.failure = null },
+                    retry = {
+                        history.failure = null
+                        appScope.launch {
+                            if (failure == SharedHistoryFailure.History) {
+                                restoreHistory()
+                            } else {
+                                sessionStates.values.filter { it.saveFailed }.forEach { persistSession(it) }
+                                history.retryMetadata()
+                                val target = currentSession
+                                history.rememberSelection(target) { currentSession === target }
+                            }
+                        }
+                    },
+                )
+            }
         } else if (alpineSetupPreviewVisible) {
             RuntimeSetupStep(
                 runtime = runtime,
@@ -6066,6 +5911,38 @@ internal fun shouldAutoCompactSharedContext(
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
+private fun SharedChatHistoryAlert(
+    failure: SharedHistoryFailure,
+    dismiss: () -> Unit,
+    retry: () -> Unit,
+) {
+    val retryable = failure == SharedHistoryFailure.History || failure == SharedHistoryFailure.Save
+    val message = when (failure) {
+        SharedHistoryFailure.History -> Res.string.chat_history_read_failed
+        SharedHistoryFailure.Session -> Res.string.chat_session_read_failed
+        SharedHistoryFailure.Save -> Res.string.chat_save_failed
+        SharedHistoryFailure.Delete -> Res.string.chat_delete_failed
+    }
+    val title = when (failure) {
+        SharedHistoryFailure.Save, SharedHistoryFailure.Delete -> Res.string.chat_save_error_title
+        else -> Res.string.chat_load_error_title
+    }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(stringResource(title)) },
+        text = { Text(stringResource(message)) },
+        confirmButton = {
+            TextButton(onClick = if (retryable) retry else dismiss) {
+                Text(stringResource(if (retryable) Res.string.common_retry else Res.string.common_ok))
+            }
+        },
+        dismissButton = {
+            if (retryable) TextButton(onClick = dismiss) { Text(stringResource(Res.string.action_cancel)) }
+        },
+    )
+}
+
+@Composable
 private fun SharedChatScreen(
     sessions: List<SharedConversationSummary>,
     selectedSessionId: String,
@@ -6116,6 +5993,7 @@ private fun SharedChatScreen(
     onSessionSelected: (String) -> Unit,
     hasOlderMessages: Boolean = false,
     isLoadingOlderMessages: Boolean = false,
+    olderMessagesFailed: Boolean = false,
     onLoadOlderMessages: () -> Unit = {},
     onRenameSession: (String, String) -> Unit,
     onDeleteSession: (String) -> Unit,
@@ -6173,7 +6051,10 @@ private fun SharedChatScreen(
     val browserDisplayState by chromeManager.displayState.collectAsState()
     val visibleMessages by remember(messages) {
         derivedStateOf {
-            messages.filter { it.displayKind != SharedMessageDisplayKind.HiddenContext }
+            messages.filter { message ->
+                message.displayKind != SharedMessageDisplayKind.HiddenContext &&
+                    (message.fromUser || message.isStreaming || message.hasSharedVisibleAssistantWork())
+            }
         }
     }
     if (!useTabletLayout) {
@@ -6543,38 +6424,20 @@ private fun SharedChatScreen(
     var didInitialBottomScroll by remember(selectedSessionId) {
         mutableStateOf(visibleMessages.isNotEmpty())
     }
-    var previousFirstMessageId by remember(selectedSessionId) {
-        mutableStateOf(visibleMessages.firstOrNull()?.id)
-    }
-    var previousVisibleCount by remember(selectedSessionId) {
-        mutableIntStateOf(visibleMessages.size)
-    }
-    val latestOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
+    ConversationPagination(
+        listState = listState,
+        items = visibleMessages,
+        key = { it.id },
+        hasOlder = hasOlderMessages,
+        loading = isLoadingOlderMessages,
+        failed = olderMessagesFailed,
+        initialScrollComplete = didInitialBottomScroll,
+        onLoadOlder = onLoadOlderMessages,
+    )
 
     suspend fun scrollToBottom() {
         val lastIndex = listState.layoutInfo.totalItemsCount - 1
         if (lastIndex >= 0) listState.scrollToItem(lastIndex)
-    }
-    LaunchedEffect(visibleMessages) {
-        val newFirstId = visibleMessages.firstOrNull()?.id
-        val prevFirstId = previousFirstMessageId
-        val prevCount = previousVisibleCount
-        if (
-            prevFirstId != null &&
-            newFirstId != null &&
-            newFirstId != prevFirstId &&
-            visibleMessages.size > prevCount
-        ) {
-            val shiftedIndex = visibleMessages.indexOfFirst { it.id == prevFirstId }
-            if (shiftedIndex > 0) {
-                listState.scrollToItem(
-                    index = listState.firstVisibleItemIndex + shiftedIndex,
-                    scrollOffset = listState.firstVisibleItemScrollOffset,
-                )
-            }
-        }
-        previousFirstMessageId = newFirstId
-        previousVisibleCount = visibleMessages.size
     }
     LaunchedEffect(listState, shouldAutoFollow) {
         if (!shouldAutoFollow) return@LaunchedEffect
@@ -6609,16 +6472,7 @@ private fun SharedChatScreen(
             }
         }
     }
-    LaunchedEffect(listState, selectedSessionId, hasOlderMessages, isLoadingOlderMessages, didInitialBottomScroll) {
-        if (!hasOlderMessages || isLoadingOlderMessages || !didInitialBottomScroll) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }
-            .distinctUntilChanged()
-            .collect { (firstVisibleIndex, totalItemsCount) ->
-                if (totalItemsCount > 0 && firstVisibleIndex <= 4 && !isLoadingOlderMessages && hasOlderMessages) {
-                    latestOnLoadOlderMessages()
-                }
-            }
-    }
+
     IosConversationWorkspace(
         isDuo = isDuo,
         useNativeSidebar = useNativeSidebar,
@@ -6680,7 +6534,7 @@ private fun SharedChatScreen(
                     Brush.verticalGradient(listOf(AetherBackgroundGradientTop, AetherBackground, AetherSurface))
                 ).padding(innerPadding).dismissKeyboardOnBackgroundTap(dismissKeyboard),
             ) {
-                if (visibleMessages.isEmpty()) {
+                if (visibleMessages.isEmpty() && !hasOlderMessages) {
                     SharedAetherExtensionSlot(
                         SharedExtensionSlotChatEmpty,
                         Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(
@@ -6710,7 +6564,12 @@ private fun SharedChatScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 SharedAetherExtensionSlot(SharedExtensionSlotChatListStart)
-                                if (isLoadingOlderMessages) {
+                                if (olderMessagesFailed && hasOlderMessages) {
+                                    Text(stringResource(Res.string.chat_older_read_failed), style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = onLoadOlderMessages) {
+                                        Text(stringResource(Res.string.common_retry))
+                                    }
+                                } else if (isLoadingOlderMessages) {
                                     Box(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                                         contentAlignment = Alignment.Center,
@@ -7449,11 +7308,7 @@ private fun SharedComposer(
     }
     val scope = rememberCoroutineScope()
     val reduceMotion = LocalReduceMotion.current
-    val attachments = remember(sessionKey, editingMessage?.id) {
-        mutableStateListOf<SharedChatAttachment>().apply {
-            addAll(editingMessage?.attachments.orEmpty())
-        }
-    }
+    val attachments = composerState.draftAttachments
     var menuOpen by remember(sessionKey) { mutableStateOf(false) }
     var followUpMenuOpen by remember(sessionKey) { mutableStateOf(false) }
     var textFieldFocused by remember(sessionKey) { mutableStateOf(false) }
@@ -7562,12 +7417,13 @@ private fun SharedComposer(
     LaunchedEffect(plusSeparated) { onFocusChanged(plusSeparated) }
 
     fun pickAttachment(imagesOnly: Boolean) {
+        val pickerVersion = ++composerState.attachmentPickerVersion
         menuOpen = false
         scope.launch {
             val pendingIds = mutableListOf<String>()
             runSharedAppCatching {
                 val selectedFiles = platformServices.pickFiles(imagesOnly)
-                if (selectedFiles.isEmpty()) return@runSharedAppCatching
+                if (selectedFiles.isEmpty() || pickerVersion != composerState.attachmentPickerVersion) return@runSharedAppCatching
                 val attachmentsDirectory = "${runtime.workspaceRoot.trimEnd('/')}/attachments"
                 val selectedWithIds = selectedFiles
                     .map { selected -> selected to selected.sharedSourceIdentifier() }
@@ -7823,8 +7679,9 @@ private fun SharedComposer(
                                     BasicTextField(
                                         value = fieldValue,
                                         onValueChange = { next ->
+                                            val changed = next.text != fieldValue.text
                                             fieldValue = next
-                                            onValueChange(next.text)
+                                            if (changed) onValueChange(next.text)
                                         },
                                         modifier = Modifier.fillMaxWidth().onFocusChanged {
                                             textFieldFocused = it.isFocused
@@ -7862,7 +7719,6 @@ private fun SharedComposer(
                                                 } else {
                                                     sharedComposerSendHaptic()
                                                     onSend(attachments.toList())
-                                                    attachments.clear()
                                                     menuOpen = false
                                                 }
                                             },
@@ -7875,12 +7731,10 @@ private fun SharedComposer(
                                                 onSteer = {
                                                     followUpMenuOpen = false
                                                     onSteerFollowUp(attachments.toList())
-                                                    attachments.clear()
                                                 },
                                                 onQueue = {
                                                     followUpMenuOpen = false
                                                     onQueueFollowUp(attachments.toList())
-                                                    attachments.clear()
                                                 },
                                             )
                                         }

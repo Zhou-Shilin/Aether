@@ -17,6 +17,37 @@ import org.junit.Test
 
 class ChatRepositorySerializationTest {
     @Test
+    fun replacingHistoryRequiresCompleteSessionsAndAcceptsExplicitEmptyBackups() {
+        val session = """{"id":"s","title":"Title","preview":"","messages":[]}"""
+        val invalid = listOf(
+            "{}",
+            """{"sessions":[{"id":"s"}]}""",
+            """{"sessions":[{"id":"s","messages":[false]}]}""",
+            """{"sessions":[{"id":"s","messages":[{}]}]}""",
+            """{"sessions":[$session,$session]}""",
+        )
+        invalid.forEach { json ->
+            assertTrue(runCatching { parseChatSessionsForRestore(JSONObject(json)) }.isFailure)
+        }
+        assertTrue(parseChatSessionsForRestore(JSONObject("""{"sessions":[]}""")).isEmpty())
+        val original = ChatSession("s", "Title", "", messages = listOf(ChatMessage("user", MessageAuthor.User, "hello")))
+        val backup = JSONObject().put("sessions", JSONArray(serializeChatSessions(listOf(original))))
+        assertEquals(original.messages, parseChatSessionsForRestore(backup).single().messages)
+    }
+
+    @Test
+    fun invalidNestedItemsCannotBeSavedAsACompleteHistory() {
+        val valid = """{"id":"m","author":"User","text":"ok"}"""
+        val broken = """{"id":"n","author":"User","text":"bad","attachments":[42]}"""
+        val group = """{"selectedIndex":0,"branches":[[$valid],[$broken]]}"""
+        val payload = JSONObject(valid).put("branchGroup", JSONObject(group)).toString()
+        val row = ChatMessageEntity("s", "m", 0, payload)
+        assertTrue(runCatching { ChatMessageEntityMapper.decodeStoredMessage(row) }.isFailure)
+        val backup = JSONObject("""{"sessions":[{"id":"s","messages":[$payload]}]}""")
+        assertTrue(runCatching { parseChatSessionsForRestore(backup) }.isFailure)
+    }
+
+    @Test
     fun completedSummariesRetainEachRawExcerptAfterSavingAndReloading() {
         val trace = com.zhousl.aether.ui.ReasoningTrace(
             id = "reasoning",

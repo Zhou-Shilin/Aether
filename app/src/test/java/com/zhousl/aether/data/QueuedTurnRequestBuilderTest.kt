@@ -50,4 +50,15 @@ class QueuedTurnRequestBuilderTest {
         assertEquals(3L, updated.lastMessageAtMillis)
         assertEquals(true, updated.agentModeEnabled)
     }
+
+    @Test
+    fun queuedTurnRestoresTheOffsetOfARetainedWindow() {
+        val last = ChatMessage("old", MessageAuthor.User, "before")
+        val session = ChatSession("s", "title", "", messages = emptyList(), metadataOnly = true, messageCount = 80)
+        val queued = buildQueuedTurnSession(session, last.copy(id = "new"), listOf(last))
+        assertEquals(79, queued.loadedFromPosition)
+        assertEquals(81, queued.messageCount)
+        assertEquals(false, queued.metadataOnly)
+        assertEquals(listOf("old", "new"), queued.messages.map { it.id })
+    }
 }

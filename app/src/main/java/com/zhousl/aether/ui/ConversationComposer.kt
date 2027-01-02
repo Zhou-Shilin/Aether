@@ -763,8 +763,9 @@ internal fun ConversationComposerBar(
                             BasicTextField(
                                 value = fieldValue,
                                 onValueChange = { next ->
+                                    val changed = next.text != fieldValue.text
                                     fieldValue = next
-                                    onValueChange(next.text)
+                                    if (changed) onValueChange(next.text)
                                 },
                                 enabled = true,
                                 modifier = Modifier

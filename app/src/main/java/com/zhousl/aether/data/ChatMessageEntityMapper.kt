@@ -41,6 +41,46 @@ internal object ChatMessageEntityMapper {
         isIncomplete = message.isIncomplete,
     )
 
+    /** History used for editing, saving, or exporting must be fully decoded. */
+    fun decodeStoredMessage(entity: ChatMessageEntity): ChatMessage {
+        val json = JSONObject(entity.messageJson)
+        require(json.optString("id") == entity.id) { "Invalid stored chat message." }
+        validateMessage(json)
+        return parseMessage(json, entity.position).withStoredIncompleteFlag(entity.isIncomplete)
+    }
+
+    // The legacy decoder is intentionally lenient. A writable snapshot must
+    // not silently drop a malformed attachment, tool result or inactive branch.
+    fun validateMessage(json: JSONObject) {
+        require((json.opt("id") as? String)?.isNotBlank() == true)
+        require(MessageAuthor.entries.any { it.name == json.opt("author") })
+        require(json.opt("text") is String)
+        json.validateObjectArray("attachments")
+        json.validateObjectArray("toolInvocations")
+        if (json.has("reasoningTrace")) {
+            val trace = json.getJSONObject("reasoningTrace")
+            trace.validateObjectArray("chunks")
+            trace.validateObjectArray("toolInvocations")
+        }
+        if (json.has("branchGroup")) {
+            val group = json.getJSONObject("branchGroup")
+            val branches = group.getJSONArray("branches")
+            require(branches.length() >= 2 && group.getInt("selectedIndex") in 0 until branches.length())
+            for (i in 0 until branches.length()) {
+                val branch = branches.getJSONArray(i)
+                require(branch.length() > 0)
+                for (j in 0 until branch.length()) validateMessage(branch.getJSONObject(j))
+            }
+        }
+    }
+
+    private fun JSONObject.validateObjectArray(name: String) {
+        if (!has(name)) return
+        val array = getJSONArray(name)
+        for (i in 0 until array.length()) array.getJSONObject(i)
+    }
+
+    /** Display-only recovery for legacy records. Never use this to build a writable session. */
     fun toChatMessage(
         entity: ChatMessageEntity,
         messageIndex: Int,

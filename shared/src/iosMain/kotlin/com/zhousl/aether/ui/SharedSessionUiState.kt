@@ -33,6 +33,10 @@ internal class SharedSessionUiState(
         initialTotalMessageCount.coerceAtLeast(initialLoadedFromPosition + initialMessages.size),
     )
     var isLoadingOlderMessages by mutableStateOf(false)
+    var olderMessagesFailed by mutableStateOf(false)
+    var saveFailed = false
+    val draftAttachments = mutableStateListOf<SharedChatAttachment>()
+    var attachmentPickerVersion = 0L
     val queuedTurns = mutableStateListOf<SharedPendingTurn>()
     val selectedSkillIds = mutableStateListOf<String>().apply { addAll(selectedSkillIds) }
     val activeSkills = mutableStateListOf<SharedActiveSkillContext>().apply { addAll(activeSkills) }
@@ -44,6 +48,7 @@ internal class SharedSessionUiState(
     var selectedModelKey by mutableStateOf(selectedModelKey)
     var title by mutableStateOf(title.ifBlank { "New chat" })
     var hasCustomTitle by mutableStateOf(false)
+    var chromeEnabled = false
     var hasUnviewedCompletion by mutableStateOf(false)
 
     val isWorking: Boolean
@@ -56,7 +61,19 @@ internal class SharedSessionUiState(
 internal fun SharedSessionUiState.clearComposerDraft() {
     input = ""
     editingMessageId = ""
+    draftAttachments.clear()
+    attachmentPickerVersion++
 }
+
+internal data class SharedComposerSnapshot(
+    val input: String,
+    val editingId: String,
+    val attachments: List<SharedChatAttachment>,
+    val pickerVersion: Long,
+)
+
+internal fun SharedSessionUiState.composerSnapshot() =
+    SharedComposerSnapshot(input, editingMessageId, draftAttachments.toList(), attachmentPickerVersion)
 
 internal fun SharedSessionUiState.retainEnabledSkillSelections(enabledSkillIds: Set<String>): Boolean {
     val selectedChanged = selectedSkillIds.removeAll { it !in enabledSkillIds }
@@ -76,9 +93,9 @@ internal fun PersistedChatSession.toSharedSessionUiState(
 ): SharedSessionUiState =
     SharedSessionUiState(
         id = id,
-        initialMessages = messages.map(PersistedChatMessage::toSharedChatMessage).filter { message ->
-            message.fromUser || message.hasSharedVisibleAssistantWork()
-        },
+        // Visibility is a presentation concern. Removing a stored row here shifts
+        // every later position and makes the next suffix write destructive.
+        initialMessages = messages.map(PersistedChatMessage::toSharedChatMessage).syncSharedUserBranches(),
         initialLoadedFromPosition = loadedFromPosition,
         initialTotalMessageCount = totalMessageCount,
         selectedSkillIds = selectedSkillIds,
@@ -86,7 +103,10 @@ internal fun PersistedChatSession.toSharedSessionUiState(
         activeMcpServerIds = activeMcpServerIds,
         selectedModelKey = selectedModelKey,
         title = title,
-    ).also { state -> state.hasCustomTitle = hasCustomTitle }
+    ).also { state ->
+        state.hasCustomTitle = hasCustomTitle
+        state.chromeEnabled = chromeEnabled
+    }
 
 internal fun LoadedChatSessionPage.toSharedSessionUiState(): SharedSessionUiState =
     session.toSharedSessionUiState(
@@ -101,6 +121,7 @@ internal fun SharedSessionUiState.toPersistedSession(): PersistedChatSession {
         title = title,
         preview = deriveSharedSessionMetadata(persistedMessages).second,
         messages = persistedMessages,
+        chromeEnabled = chromeEnabled,
         hasCustomTitle = hasCustomTitle,
         selectedSkillIds = selectedSkillIds.toList(),
         activeSkills = activeSkills.toList(),

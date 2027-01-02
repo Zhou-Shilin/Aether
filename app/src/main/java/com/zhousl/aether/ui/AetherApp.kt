@@ -1049,6 +1049,7 @@ private fun AetherAppContent(
                     isCompacting = uiState.compactingSessionId == uiState.currentSessionId,
                     hasOlderMessages = activeSession?.hasOlderMessages == true,
                     isLoadingOlderMessages = uiState.loadingOlderMessagesSessionId == uiState.currentSessionId,
+                    olderMessagesFailed = uiState.olderMessagesFailedSessionId == uiState.currentSessionId,
                     onLoadOlderMessages = { viewModel.loadOlderMessages(uiState.currentSessionId) },
                     pendingInputs = pendingInputs,
                     inputValue = uiState.draftInput,
@@ -1083,7 +1084,12 @@ private fun AetherAppContent(
                     showStarterPromptHint = uiState.showStarterPromptHint,
                     showTermuxSetupNotice = false,
                     showSessionStats = uiState.settings.showChatSessionStats,
-                    onInputChanged = viewModel::updateDraftInput,
+                    // The outgoing IME can commit its composition as the old field loses focus.
+                    onInputChanged = { text ->
+                        if (viewModel.uiState.value.currentSessionId == uiState.currentSessionId) {
+                            viewModel.updateDraftInput(text)
+                        }
+                    },
                     onModelSelected = viewModel::setCurrentChatModelSelectionAndResolveThinkingLevels,
                     onModelSelectorOpened = viewModel::refreshCurrentChatThinkingLevels,
                     onReasoningEffortSelected = viewModel::setReasoningEffort,
@@ -1100,11 +1106,15 @@ private fun AetherAppContent(
                     onMenu = { scope.launch { drawerState.open() } },
                     onNewChat = viewModel::startNewChat,
                     onPickImages = {
+                        viewModel.beginDraftAttachmentPick()
                         imagePicker.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    onPickFiles = { filePicker.launch("*/*") },
+                    onPickFiles = {
+                        viewModel.beginDraftAttachmentPick()
+                        filePicker.launch("*/*")
+                    },
                     onSaveAttachment = { attachment ->
                         pendingSaveTarget = PendingSaveTarget.Attachment(attachment)
                         saveAttachmentLauncher.launch(attachment.name)
@@ -1339,6 +1349,36 @@ private fun AetherAppContent(
                 onAccept = viewModel::acceptPrivacyPolicy,
                 onDecline = { context.findActivity()?.finishAffinity() },
             )
+        }
+        val loadFailure by viewModel.chatLoadFailure.collectAsStateWithLifecycle()
+        if (uiState.isStartupRouteResolved && (uiState.settings.privacyPolicyAccepted || com.zhousl.aether.BuildConfig.SHOWCASE_MODE)) {
+            loadFailure?.let { failure ->
+                val message = when (failure) {
+                    ChatLoadFailure.History -> R.string.chat_history_read_failed
+                    ChatLoadFailure.Session -> R.string.chat_session_read_failed
+                    ChatLoadFailure.Save -> R.string.chat_save_failed
+                    ChatLoadFailure.Delete -> R.string.chat_delete_failed
+                    ChatLoadFailure.Memory -> R.string.chat_session_read_low_memory
+                }
+                val retry = failure == ChatLoadFailure.History || failure == ChatLoadFailure.Save
+                AlertDialog(
+                    onDismissRequest = viewModel::dismissChatLoadFailure,
+                    title = {
+                        Text(stringResource(if (failure == ChatLoadFailure.Save || failure == ChatLoadFailure.Delete) R.string.chat_save_error_title else R.string.chat_load_error_title))
+                    },
+                    text = { Text(stringResource(message)) },
+                    confirmButton = {
+                        TextButton(onClick = if (retry) viewModel::retryChatHistory else viewModel::dismissChatLoadFailure) {
+                            Text(stringResource(if (retry) R.string.common_retry else R.string.common_ok))
+                        }
+                    },
+                    dismissButton = {
+                        if (retry) TextButton(onClick = viewModel::dismissChatLoadFailure) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                    },
+                )
+            }
         }
         if (uiState.isStartupRouteResolved && uiState.settings.privacyPolicyAccepted &&
             uiState.showPhoneUsePermissionDialog && !com.zhousl.aether.BuildConfig.SHOWCASE_MODE) {

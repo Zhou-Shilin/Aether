@@ -15,16 +15,18 @@ import com.zhousl.aether.data.chatdb.ChatHistoryDao
 import com.zhousl.aether.data.chatdb.ChatHistoryDatabase
 import com.zhousl.aether.data.chatdb.AndroidChatHistoryDatabaseFactory
 import com.zhousl.aether.data.chatdb.ChatAgentMessageRefEntity
+import com.zhousl.aether.data.chatdb.ChatTurnReferences
 import com.zhousl.aether.data.chatdb.ChatAgentSessionEntity
 import com.zhousl.aether.data.chatdb.ChatMessageEntity
-import com.zhousl.aether.data.chatdb.ChatMessageSummaryEntity
 import com.zhousl.aether.data.chatdb.ChatSessionEntity
 import com.zhousl.aether.data.chatdb.ChatSessionMessageStatsEntity
 import com.zhousl.aether.data.chatdb.ChatStateMetaEntity
 import com.zhousl.aether.data.chatdb.ChatWorkspaceFileRefEntity
 import com.zhousl.aether.data.chatdb.DefaultInitialTailMessageLimit
 import com.zhousl.aether.data.chatdb.DefaultOlderMessagePageSize
-
+import com.zhousl.aether.data.chatdb.readMessageJson
+import com.zhousl.aether.data.chatdb.readMessageRange
+import com.zhousl.aether.ui.hasUnloadedHistory
 import com.zhousl.aether.ui.AttachmentKind
 import com.zhousl.aether.ui.AttachmentWorkspaceState
 import com.zhousl.aether.ui.ChatAttachment
@@ -38,23 +40,15 @@ import com.zhousl.aether.ui.MessageDisplayKind
 import com.zhousl.aether.ui.ReasoningSummaryChunk
 import com.zhousl.aether.ui.ReasoningTrace
 import com.zhousl.aether.ui.syncActiveBranches
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
 private const val DraftSessionId = "draft"
-private const val MessageJsonChunkSize = 64 * 1024
 internal const val MessageJsonBatchByteLimit = 64 * 1024
 private const val MaxMessagesPerJsonBatch = 8
 private const val WorkspaceFileRefQueryChunkSize = 500
@@ -107,11 +101,15 @@ enum class PersistedChatWriteIntent {
 interface ChatStatePersistence {
     val chatState: Flow<PersistedChatState>
 
+    suspend fun getSessionTail(sessionId: String, limit: Int = DefaultInitialTailMessageLimit): ChatSession?
+
     suspend fun updateChatState(
         sessions: List<ChatSession>,
         currentSessionId: String,
         writeIntent: PersistedChatWriteIntent = PersistedChatWriteIntent.SyncSnapshot,
     )
+
+    suspend fun saveTurnReferences(turn: ChatTurnReferences)
 
     suspend fun upsertAssistantResponseCheckpoints(
         checkpoints: List<AssistantResponseCheckpoint>,
@@ -147,14 +145,11 @@ class ChatRepository(
     private val database: ChatHistoryDatabase = AndroidChatHistoryDatabaseFactory.getInstance(context),
 ) : ChatStatePersistence {
     private val chatHistoryDao: ChatHistoryDao = database.chatHistoryDao()
-    private val restoredMessageCache = mutableMapOf<ChatMessageCacheKey, LoadedChatMessage>()
-    private val restoredMessageCacheMutex = Mutex()
     private val showcaseInitializationMutex = Mutex()
     private var showcaseInitialized = false
     @Volatile
     private var legacyMigrationVerified = false
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     override val chatState: Flow<PersistedChatState> = flow {
         migrateLegacyChatStateIfNeeded()
         if (com.zhousl.aether.BuildConfig.SHOWCASE_MODE) {
@@ -166,7 +161,7 @@ class ChatRepository(
                         demo.copy(selectedModelKey = selectedModel?.takeIf(String::isNotBlank) ?: demo.selectedModelKey)
                     }
                     val existing = rows.filterNot { ShowcaseCatalog.isSession(it.id) }
-                        .map { row -> row.toChatSession(emptyList()) }
+                        .map { row -> row.toChatSession(emptyList(), metadataOnly = true) }
                     val currentId = chatHistoryDao.getMeta()?.currentSessionId
                         ?.takeIf { id -> demos.any { it.id == id } }
                     // Non-demo rows contain metadata only; keep one of the fully loaded demos active.
@@ -175,74 +170,21 @@ class ChatRepository(
                 }
             }
         }
-        emitAll(
-            combine(
-                chatHistoryDao.observeSessions(),
-                chatHistoryDao.observeMeta(),
-            ) { sessionRows, meta ->
-                val currentSessionId = meta?.currentSessionId ?: DraftSessionId
-                SessionListState(
-                    rows = sessionRows,
-                    currentSessionId = currentSessionId
-                        .takeIf { id -> id == DraftSessionId || sessionRows.any { it.id == id } }
-                        ?: sessionRows.firstOrNull()?.id
-                        ?: DraftSessionId,
-                )
-            }.flatMapLatest { state ->
-                val sessionIds = state.rows.map { it.id }
-                val currentSessionId = state.currentSessionId.takeIf { it != DraftSessionId }
-                if (sessionIds.isEmpty()) {
-                    clearRestoredMessageCache()
-                    flowOf(
-                        PersistedChatState(
-                            sessions = emptyList(),
-                            currentSessionId = state.currentSessionId,
-                        )
-                    )
-                } else {
-                    chatHistoryDao.observeMessageStatsForSessions(sessionIds).mapLatest { stats ->
-                        val statsBySessionId = stats.associateBy { it.sessionId }
-                        val currentTail = if (currentSessionId == null) {
-                            clearRestoredMessageCache()
-                            null
-                        } else {
-                            database.withReadTransaction {
-                                val entities = chatHistoryDao.getLatestAlignedMessagesForSession(
-                                    sessionId = currentSessionId,
-                                    limit = DefaultInitialTailMessageLimit,
-                                )
-                                val loadedFromPosition = entities.firstOrNull()?.position ?: 0
-                                loadedFromPosition to entities.map { entity ->
-                                    LoadedChatMessage(
-                                        sessionId = entity.sessionId,
-                                        position = entity.position,
-                                        message = ChatMessageEntityMapper.toChatMessage(entity, entity.position),
-                                    )
-                                }
-                            }
-                        }
-                        val sessions = state.rows.map { session ->
-                            if (session.id == currentSessionId && currentTail != null) {
-                                session.toChatSession(
-                                    messages = currentTail.second,
-                                    stats = statsBySessionId[session.id],
-                                    loadedFromPosition = currentTail.first,
-                                )
-                            } else {
-                                session.toChatSession(
-                                    messages = emptyList(),
-                                    stats = statsBySessionId[session.id],
-                                )
-                            }
-                        }
-                        PersistedChatState(
-                            sessions = sessions,
-                            currentSessionId = state.currentSessionId,
-                        )
-                    }
-                }
-            }
-        )
+        // A single, consistent snapshot of the index. Read the current page separately
+        // so a damaged conversation cannot make all other sessions inaccessible.
+        val index = database.withReadTransaction {
+            val rows = chatHistoryDao.getSessions()
+            val currentId = chatHistoryDao.getMeta()?.currentSessionId
+                ?.takeIf { id -> rows.any { it.id == id } } ?: DraftSessionId
+            val stats = rows.map { it.id }.chunked(WorkspaceFileRefQueryChunkSize)
+                .flatMap { chatHistoryDao.getMessageStatsForSessions(it) }
+                .associateBy { it.sessionId }
+            PersistedChatState(
+                sessions = rows.map { it.toChatSession(emptyList(), stats[it.id], metadataOnly = true) },
+                currentSessionId = currentId,
+            )
+        }
+        emit(index)
     }
 
     override suspend fun updateChatState(
@@ -270,23 +212,17 @@ class ChatRepository(
         )
     }
 
-    suspend fun getSessionTail(
+    override suspend fun getSessionTail(
         sessionId: String,
-        limit: Int = DefaultInitialTailMessageLimit,
+        limit: Int,
     ): ChatSession? {
         migrateLegacyChatStateIfNeeded()
         return database.withReadTransaction {
             val session = chatHistoryDao.getSession(sessionId) ?: return@withReadTransaction null
             val stats = chatHistoryDao.getMessageStatsForSessions(listOf(sessionId)).firstOrNull()
-            val entities = chatHistoryDao.getLatestAlignedMessagesForSession(sessionId, limit)
+            val entities = chatHistoryDao.getLatestAlignedMessagesForSession(sessionId, limit, stats?.messageCount ?: 0)
             val loadedFromPosition = entities.firstOrNull()?.position ?: 0
-            val messages = entities.map { entity ->
-                LoadedChatMessage(
-                    sessionId = entity.sessionId,
-                    position = entity.position,
-                    message = ChatMessageEntityMapper.toChatMessage(entity, entity.position),
-                )
-            }
+            val messages = entities.map(ChatMessageEntityMapper::decodeStoredMessage)
             session.toChatSession(
                 messages = messages,
                 stats = stats,
@@ -309,9 +245,7 @@ class ChatRepository(
                 limit = limit,
             )
             val newLoadedFromPosition = entities.firstOrNull()?.position ?: 0
-            val decoded = entities.map { entity ->
-                ChatMessageEntityMapper.toChatMessage(entity, entity.position)
-            }
+            val decoded = entities.map(ChatMessageEntityMapper::decodeStoredMessage)
             newLoadedFromPosition to decoded
         }
     }
@@ -323,17 +257,7 @@ class ChatRepository(
         migrateLegacyChatStateIfNeeded()
         if (beforePosition <= 0) return emptyList()
         return database.withReadTransaction {
-            val result = ArrayList<ChatMessage>(beforePosition)
-            var start = 0
-            while (start < beforePosition) {
-                val end = minOf(start + 64, beforePosition)
-                val batch = chatHistoryDao.getMessagesForSessionInPositionRange(sessionId, start, end)
-                batch.forEach { entity ->
-                    result.add(ChatMessageEntityMapper.toChatMessage(entity, entity.position))
-                }
-                start = end
-            }
-            result
+            chatHistoryDao.readMessageRange(sessionId, 0, beforePosition, ChatMessageEntityMapper::decodeStoredMessage)
         }
     }
 
@@ -350,7 +274,7 @@ class ChatRepository(
         migrateLegacyChatStateIfNeeded()
         return database.withReadTransaction {
             val session = chatHistoryDao.getSession(sessionId) ?: return@withReadTransaction null
-            val messages = chatHistoryDao.loadAllSessionMessagesDirectlyOrFallback(sessionId)
+            val messages = chatHistoryDao.readAllMessages(sessionId)
             session.toChatSession(messages = messages)
         }
     }
@@ -361,7 +285,7 @@ class ChatRepository(
             val sessions = chatHistoryDao.getSessions()
             if (sessions.isEmpty()) return@withReadTransaction emptyList()
             sessions.map { session ->
-                val messages = chatHistoryDao.loadAllSessionMessagesDirectlyOrFallback(session.id)
+                val messages = chatHistoryDao.readAllMessages(session.id)
                 session.toChatSession(messages = messages)
             }
         }
@@ -370,28 +294,13 @@ class ChatRepository(
     suspend fun getUsageStatisticsSnapshot(): List<ChatUsageStatisticsSnapshot> {
         migrateLegacyChatStateIfNeeded()
         return database.withReadTransaction {
-            val entities = runCatching {
-                chatHistoryDao.getUsageStatisticsMessages()
-            }.getOrElse {
-                chatHistoryDao.getUsageStatisticsMessageSummaries().mapNotNull { summary ->
-                    try {
-                        chatHistoryDao.loadMessageEntityInChunks(summary)
-                    } catch (throwable: Exception) {
-                        if (throwable is CancellationException) throw throwable
-                        null
-                    }
-                }
-            }
-            entities.mapNotNull { entity ->
-                val statistics = entity.messageJson.parseUsageStatisticsOrNull() ?: return@mapNotNull null
-                ChatUsageStatisticsSnapshot(
-                    sessionId = entity.sessionId,
-                    statistics = statistics,
-                )
+            chatHistoryDao.getUsageStatisticsMessageSummaries().mapNotNull { row ->
+                val json = chatHistoryDao.readMessageJson(row.sessionId, row.id)
+                val statistics = json.parseUsageStatisticsOrNull() ?: return@mapNotNull null
+                ChatUsageStatisticsSnapshot(sessionId = row.sessionId, statistics = statistics)
             }
         }
     }
-
 
     suspend fun upsertSessionSnapshot(
         session: ChatSession,
@@ -458,6 +367,11 @@ class ChatRepository(
         database.withTransaction { chatHistoryDao.upsertAgentMessageRefs(refs) }
     }
 
+    override suspend fun saveTurnReferences(turn: ChatTurnReferences) {
+        migrateLegacyChatStateIfNeeded()
+        chatHistoryDao.saveTurnReferences(turn)
+    }
+
     suspend fun upsertMessageSnapshot(
         sessionId: String,
         message: ChatMessage,
@@ -465,7 +379,6 @@ class ChatRepository(
     ) {
         require(position >= 0) { "position must be non-negative" }
         migrateLegacyChatStateIfNeeded()
-        invalidateRestoredMessage(sessionId = sessionId, messageId = message.id)
         database.withTransaction {
             val messageEntity = ChatMessageEntityMapper.toEntity(
                 sessionId = sessionId,
@@ -482,7 +395,6 @@ class ChatRepository(
 
     suspend fun deleteSessionById(sessionId: String) {
         migrateLegacyChatStateIfNeeded()
-        invalidateRestoredSession(sessionId)
         database.withTransaction {
             chatHistoryDao.deleteSession(sessionId)
             val meta = chatHistoryDao.getMeta()
@@ -548,7 +460,6 @@ class ChatRepository(
     ) {
         require(fromPosition >= 0) { "fromPosition must be non-negative" }
         migrateLegacyChatStateIfNeeded()
-        invalidateRestoredMessagesFromPosition(sessionId = sessionId, fromPosition = fromPosition)
         database.withTransaction {
             replaceMessagesFromPositionInTransaction(sessionId, fromPosition, messages)
         }
@@ -587,12 +498,6 @@ class ChatRepository(
                 )
             }
 
-        upserts.forEach { upsert ->
-            invalidateRestoredMessagesFromPosition(
-                sessionId = upsert.sessionId,
-                fromPosition = upsert.fromPosition,
-            )
-        }
         database.withTransaction {
             upserts.forEach { upsert ->
                 if (chatHistoryDao.getSession(upsert.sessionId) == null) return@forEach
@@ -720,8 +625,15 @@ class ChatRepository(
             return
         }
 
-        clearRestoredMessageCache()
         database.withTransaction {
+            if (writeIntent == PersistedChatWriteIntent.ReplaceFromImport) {
+                check(sessions.all { !it.hasUnloadedHistory() && it.loadedFromPosition == 0 }) {
+                    "App backups must contain the complete conversation."
+                }
+                // A reused session ID in a backup must not resume a pre-import Pi conversation.
+                chatHistoryDao.deleteAllAgentMessageRefs()
+                chatHistoryDao.deleteAllAgentSessions()
+            }
             if (sessions.isEmpty()) {
                 if (writeIntent == PersistedChatWriteIntent.SyncSnapshot && chatHistoryDao.getSessions().isNotEmpty()) {
                     return@withTransaction
@@ -742,11 +654,16 @@ class ChatRepository(
             val sessionEntities = sessions.mapIndexed { index, session -> session.toSessionEntity(index.toLong()) }
             val sessionIds = sessionEntities.map { it.id }
             chatHistoryDao.upsertSessions(sessionEntities)
-            chatHistoryDao.deleteWorkspaceFileRefsExceptSessions(sessionIds)
-            chatHistoryDao.deleteSessionsExcept(sessionIds)
-            chatHistoryDao.deleteMessagesExceptSessions(sessionIds)
+            if (writeIntent == PersistedChatWriteIntent.DeleteSession ||
+                writeIntent == PersistedChatWriteIntent.ReplaceFromImport
+            ) {
+                chatHistoryDao.deleteWorkspaceFileRefsExceptSessions(sessionIds)
+                chatHistoryDao.deleteSessionsExcept(sessionIds)
+                chatHistoryDao.deleteMessagesExceptSessions(sessionIds)
+            }
             val existingWorkspaceFileRefsComplete = chatHistoryDao.getMeta()?.workspaceFileRefsComplete ?: true
-            val existingMessageCounts = chatHistoryDao.getMessageStatsForSessions(sessionIds)
+            val existingMessageCounts = sessionIds.chunked(WorkspaceFileRefQueryChunkSize)
+                .flatMap { chatHistoryDao.getMessageStatsForSessions(it) }
                 .associate { stats -> stats.sessionId to stats.messageCount }
             chatHistoryDao.upsertMeta(
                 ChatStateMetaEntity(
@@ -758,34 +675,28 @@ class ChatRepository(
 
             sessions.forEach { session ->
                 val existingMessageCount = existingMessageCounts[session.id] ?: 0
+                if (!session.shouldSyncMessages(writeIntent, existingMessageCount, safeCurrentSessionId)) return@forEach
                 val syncedMessages = syncActiveBranches(session.messages)
                 val basePosition = if (writeIntent == PersistedChatWriteIntent.ReplaceFromImport) {
                     0
                 } else {
                     session.loadedFromPosition.coerceAtLeast(0)
                 }
-                val isMetadataOnlySnapshot = writeIntent != PersistedChatWriteIntent.ReplaceFromImport &&
-                    session.id != safeCurrentSessionId &&
-                    basePosition == 0 &&
-                    syncedMessages.isEmpty() &&
-                    existingMessageCount > 0
-                if (!isMetadataOnlySnapshot) {
-                    val messageEntities = syncedMessages.mapIndexed { index, message ->
-                        ChatMessageEntityMapper.toEntity(
-                            sessionId = session.id,
-                            position = basePosition + index,
-                            message = message,
-                        )
-                    }
-                    val workspaceFileRefs = syncedMessages.toWorkspaceFileRefs(session.id)
-                    chatHistoryDao.syncMessagesForSession(
+                val messageEntities = syncedMessages.mapIndexed { index, message ->
+                    ChatMessageEntityMapper.toEntity(
                         sessionId = session.id,
-                        messages = messageEntities,
-                        retainedAgentMessageIds = syncedMessages.allBranchMessageIds(),
-                        workspaceFileRefs = workspaceFileRefs,
-                        basePosition = basePosition,
+                        position = basePosition + index,
+                        message = message,
                     )
                 }
+                val workspaceFileRefs = syncedMessages.toWorkspaceFileRefs(session.id)
+                chatHistoryDao.syncMessagesForSession(
+                    sessionId = session.id,
+                    messages = messageEntities,
+                    retainedAgentMessageIds = syncedMessages.allBranchMessageIds(),
+                    workspaceFileRefs = workspaceFileRefs,
+                    basePosition = basePosition,
+                )
             }
         }
     }
@@ -925,32 +836,17 @@ class ChatRepository(
         database.withTransaction {
             val existingMeta = chatHistoryDao.getMeta() ?: return@withTransaction
             if (existingMeta.workspaceFileRefsComplete) return@withTransaction
-            val refs = chatHistoryDao.getSessions()
-                .map { session -> session.id }
-                .chunked(WorkspaceFileRefQueryChunkSize)
-                .flatMap { sessionIds -> chatHistoryDao.getMessageSummariesForSessions(sessionIds) }
-                .flatMap { summary -> summary.toWorkspaceFileRefs(chatHistoryDao) }
+            val refs = chatHistoryDao.getSessions().flatMap { session ->
+                chatHistoryDao.readMessageRange(session.id, 0, chatHistoryDao.getMessageCountForSession(session.id)) {
+                    ChatMessageEntityMapper.decodeStoredMessage(it).toWorkspaceFileRefs(session.id)
+                }.flatten()
+            }
             chatHistoryDao.deleteAllWorkspaceFileRefs()
             if (refs.isNotEmpty()) {
                 chatHistoryDao.upsertWorkspaceFileRefs(refs)
             }
             chatHistoryDao.upsertMeta(existingMeta.copy(workspaceFileRefsComplete = true))
         }
-    }
-
-    private suspend fun ChatMessageSummaryEntity.toWorkspaceFileRefs(
-        dao: ChatHistoryDao,
-    ): List<ChatWorkspaceFileRefEntity> {
-        val message = dao.loadMessageEntityInChunks(this)
-            ?.let { entity -> ChatMessageEntityMapper.toChatMessage(entity, entity.position) }
-            ?: ChatMessageEntityMapper.summaryToChatMessage(this)
-        return message.collectWorkspaceFilePathsForIndex().map { path ->
-            ChatWorkspaceFileRefEntity(
-                sessionId = sessionId,
-                messageId = id,
-                path = path,
-            )
-        }.distinctBy { ref -> Triple(ref.sessionId, ref.messageId, ref.path) }
     }
 
     private suspend fun clearLegacyChatState() {
@@ -960,50 +856,6 @@ class ChatRepository(
             data[ROOM_MIGRATION_COMPLETE] = true
         }
     }
-
-    private suspend fun clearRestoredMessageCache() {
-        restoredMessageCacheMutex.withLock {
-            restoredMessageCache.clear()
-        }
-    }
-
-    private suspend fun invalidateRestoredMessage(
-        sessionId: String,
-        messageId: String,
-    ) {
-        removeRestoredMessagesFromCache { cacheKey ->
-            cacheKey.sessionId == sessionId && cacheKey.id == messageId
-        }
-    }
-
-    private suspend fun invalidateRestoredSession(sessionId: String) {
-        removeRestoredMessagesFromCache { cacheKey ->
-            cacheKey.sessionId == sessionId
-        }
-    }
-
-    private suspend fun invalidateRestoredMessagesFromPosition(
-        sessionId: String,
-        fromPosition: Int,
-    ) {
-        removeRestoredMessagesFromCache { cacheKey ->
-            cacheKey.sessionId == sessionId && cacheKey.position >= fromPosition
-        }
-    }
-
-    private suspend fun removeRestoredMessagesFromCache(
-        shouldRemove: (ChatMessageCacheKey) -> Boolean,
-    ) {
-        restoredMessageCacheMutex.withLock {
-            val iterator = restoredMessageCache.keys.iterator()
-            while (iterator.hasNext()) {
-                if (shouldRemove(iterator.next())) {
-                    iterator.remove()
-                }
-            }
-        }
-    }
-
 
     private companion object {
         val SESSIONS_JSON = stringPreferencesKey("sessions_json")
@@ -1028,141 +880,18 @@ internal fun resolveLegacyCurrentSessionIdForMigration(
 private fun String?.toStoredCurrentSessionId(): String? = this
     ?.takeUnless { it.isBlank() || it == DraftSessionId }
 
-private suspend fun ChatHistoryDao.loadAllSessionMessagesDirectlyOrFallback(
-    sessionId: String,
-): List<LoadedChatMessage> = runCatching {
-    getAllMessagesForSessionBatched(sessionId).map { entity ->
-        LoadedChatMessage(
-            sessionId = entity.sessionId,
-            position = entity.position,
-            message = ChatMessageEntityMapper.toChatMessage(entity, entity.position),
-        )
-    }
-}.getOrElse {
-    val summaries = getMessageSummariesForSession(sessionId)
-    summaries.map { summary ->
-        val message = try {
-            loadMessageEntityInChunks(summary)?.let { entity ->
-                ChatMessageEntityMapper.toChatMessage(entity, entity.position)
-            }
-        } catch (throwable: Exception) {
-            if (throwable is CancellationException) throw throwable
-            null
-        } ?: ChatMessageEntityMapper.summaryToChatMessage(summary)
-        LoadedChatMessage(
-            sessionId = summary.sessionId,
-            position = summary.position,
-            message = message,
-        )
-    }
+private suspend fun ChatHistoryDao.readAllMessages(sessionId: String): List<ChatMessage> =
+    readMessageRange(sessionId, 0, getMessageCountForSession(sessionId), ChatMessageEntityMapper::decodeStoredMessage)
+
+internal fun ChatSession.shouldSyncMessages(
+    intent: PersistedChatWriteIntent,
+    existingCount: Int,
+    currentSessionId: String,
+): Boolean {
+    if (intent == PersistedChatWriteIntent.SelectSession || hasUnloadedHistory()) return false
+    if (intent == PersistedChatWriteIntent.ReplaceFromImport) return true
+    return messages.isNotEmpty() || existingCount == 0 || id == currentSessionId || loadedFromPosition > 0
 }
-
-private suspend fun ChatHistoryDao.getMessagesForSummariesSafely(
-    summaries: List<ChatMessageSummaryEntity>,
-    restoredMessageCache: MutableMap<ChatMessageCacheKey, LoadedChatMessage>,
-): List<LoadedChatMessage> = summaries.map { summary ->
-    val cacheKey = summary.cacheKey
-    restoredMessageCache[cacheKey] ?: run {
-        val message = try {
-            loadMessageEntityInChunks(summary)?.let { entity ->
-                ChatMessageEntityMapper.toChatMessage(entity, entity.position)
-            }
-        } catch (throwable: Exception) {
-            if (throwable is CancellationException) throw throwable
-            null
-        } ?: ChatMessageEntityMapper.summaryToChatMessage(summary)
-
-        LoadedChatMessage(
-            sessionId = summary.sessionId,
-            position = summary.position,
-            message = message,
-        ).also { loadedMessage -> restoredMessageCache[cacheKey] = loadedMessage }
-    }
-}
-
-private suspend fun ChatHistoryDao.loadMessageEntityInChunks(
-    summary: ChatMessageSummaryEntity,
-): ChatMessageEntity? {
-    val jsonLength = getMessageJsonLength(
-        sessionId = summary.sessionId,
-        messageId = summary.id,
-    ) ?: return null
-    if (jsonLength <= 0) {
-        return summary.toMessageEntity(messageJson = "")
-    }
-
-    val builder = StringBuilder(jsonLength)
-    var start = 1
-    while (start <= jsonLength) {
-        val requestedLength = minOf(MessageJsonChunkSize, jsonLength - start + 1)
-        val chunk = getMessageJsonChunk(
-            sessionId = summary.sessionId,
-            messageId = summary.id,
-            start = start,
-            length = requestedLength,
-        ) ?: return null
-        if (chunk.isEmpty()) {
-            return null
-        }
-        builder.append(chunk)
-        start += requestedLength
-    }
-    return summary.toMessageEntity(builder.toString())
-}
-
-private fun ChatMessageSummaryEntity.toMessageEntity(messageJson: String): ChatMessageEntity = ChatMessageEntity(
-    sessionId = sessionId,
-    id = id,
-    position = position,
-    messageJson = messageJson,
-    author = author,
-    text = text,
-    createdAtMillis = createdAtMillis,
-    responseGroupId = responseGroupId,
-    displayKind = displayKind,
-    messageSchemaVersion = messageSchemaVersion,
-    isIncomplete = isIncomplete,
-)
-
-private val ChatMessageSummaryEntity.cacheKey: ChatMessageCacheKey
-    get() = ChatMessageCacheKey(
-        sessionId = sessionId,
-        id = id,
-        position = position,
-        author = author,
-        text = text,
-        createdAtMillis = createdAtMillis,
-        responseGroupId = responseGroupId,
-        displayKind = displayKind,
-        messageSchemaVersion = messageSchemaVersion,
-        messageJsonLength = messageJsonLength,
-        isIncomplete = isIncomplete,
-    )
-
-private data class ChatMessageCacheKey(
-    val sessionId: String,
-    val id: String,
-    val position: Int,
-    val author: String,
-    val text: String,
-    val createdAtMillis: Long?,
-    val responseGroupId: String?,
-    val displayKind: String?,
-    val messageSchemaVersion: Int,
-    val messageJsonLength: Int?,
-    val isIncomplete: Boolean,
-)
-
-private data class LoadedChatMessage(
-    val sessionId: String,
-    val position: Int,
-    val message: ChatMessage,
-)
-
-private data class SessionListState(
-    val rows: List<ChatSessionEntity>,
-    val currentSessionId: String,
-)
 
 private fun ChatSession.toSessionEntity(sortOrder: Long): ChatSessionEntity = ChatSessionEntity(
     id = id,
@@ -1206,24 +935,23 @@ private fun ChatMessage.collectWorkspaceFilePathsForIndex(): List<String> =
             .flatMap { branch -> branch.flatMap { it.collectWorkspaceFilePathsForIndex() } })
         .distinct()
 
-
-
 private fun ChatSessionEntity.toChatSession(
-    messages: List<LoadedChatMessage>,
+    messages: List<ChatMessage>,
     stats: ChatSessionMessageStatsEntity? = null,
     loadedFromPosition: Int = 0,
+    metadataOnly: Boolean = false,
 ): ChatSession {
-    val orderedMessages = messages.sortedBy { it.position }.map { it.message }
     val normalizedLoadedFromPosition = loadedFromPosition.coerceAtLeast(0)
     return ChatSession(
         id = id,
         title = title,
         preview = preview,
         hasCustomTitle = hasCustomTitle,
-        messages = orderedMessages,
+        messages = messages,
+        metadataOnly = metadataOnly,
         loadedFromPosition = normalizedLoadedFromPosition,
-        messageCount = stats?.messageCount ?: (normalizedLoadedFromPosition + orderedMessages.size),
-        lastMessageAtMillis = stats?.lastMessageAtMillis ?: orderedMessages.maxOfOrNull { it.createdAtMillis },
+        messageCount = stats?.messageCount ?: (normalizedLoadedFromPosition + messages.size),
+        lastMessageAtMillis = stats?.lastMessageAtMillis ?: messages.maxOfOrNull { it.createdAtMillis },
         selectedSkillIds = emptyList(),
         activeSkills = emptyList(),
         activeMcpServerIds = emptyList(),
@@ -1235,6 +963,21 @@ private fun ChatSessionEntity.toChatSession(
 
 internal fun parseChatSessions(rawValue: String): List<ChatSession> =
     parseChatSessionsForMigration(rawValue).sessions
+
+internal fun parseChatSessionsForRestore(archive: JSONObject): List<ChatSession> {
+    val source = requireNotNull(archive.optJSONArray("sessions")) { "Missing chat history in app backup." }
+    val sessions = List(source.length()) { index ->
+        val session = source.getJSONObject(index)
+        require((session.opt("id") as? String)?.isNotBlank() == true)
+        val messages = session.getJSONArray("messages")
+        for (i in 0 until messages.length()) ChatMessageEntityMapper.validateMessage(messages.getJSONObject(i))
+        parseChatSession(session, index)
+    }
+    require(sessions.map { it.id }.toSet().size == sessions.size &&
+        sessions.all { session -> session.messages.map { it.id }.toSet().size == session.messages.size }
+    ) { "Duplicate chat identifiers in app backup." }
+    return sessions
+}
 
 internal data class LegacyChatSessionsParseResult(
     val sessions: List<ChatSession>,
@@ -1257,32 +1000,33 @@ internal fun parseChatSessionsForMigration(rawValue: String): LegacyChatSessions
                     val session = checkNotNull(sessions.optJSONObject(sessionIndex)) {
                         "Invalid chat session at index $sessionIndex"
                     }
-                    add(
-                        ChatSession(
-                            id = session.optString("id").ifBlank { "session-$sessionIndex" },
-                            title = session.optString("title"),
-                            preview = session.optString("preview"),
-                            hasCustomTitle = session.optBoolean("hasCustomTitle", false),
-                            messages = parseMessages(session.optJSONArrayOrThrow("messages", sessionIndex)),
-                            selectedSkillIds = emptyList(),
-                            activeSkills = emptyList(),
-                            activeMcpServerIds = emptyList(),
-                            agentModeEnabled = session.optBoolean("agentModeEnabled", false),
-                            chromeEnabled = session.optBoolean("chromeEnabled", false),
-                            selectedModelKey = session.optString("selectedModelKey"),
-                        )
-                    )
+                    add(parseChatSession(session, sessionIndex))
                 }
             },
             recoveredFromCorruption = false,
         )
     }.getOrElse { throwable ->
+        if (throwable !is Exception) throw throwable
         LegacyChatSessionsParseResult(
             sessions = listOf(corruptedChatStateSession(rawValue, throwable)),
             recoveredFromCorruption = true,
         )
     }
 }
+
+private fun parseChatSession(session: JSONObject, sessionIndex: Int): ChatSession = ChatSession(
+    id = session.optString("id").ifBlank { "session-$sessionIndex" },
+    title = session.optString("title"),
+    preview = session.optString("preview"),
+    hasCustomTitle = session.optBoolean("hasCustomTitle", false),
+    messages = parseMessages(session.optJSONArrayOrThrow("messages", sessionIndex)),
+    selectedSkillIds = emptyList(),
+    activeSkills = emptyList(),
+    activeMcpServerIds = emptyList(),
+    agentModeEnabled = session.optBoolean("agentModeEnabled", false),
+    chromeEnabled = session.optBoolean("chromeEnabled", false),
+    selectedModelKey = session.optString("selectedModelKey"),
+)
 
 private fun corruptedChatStateSession(
     rawValue: String,

@@ -19,6 +19,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -293,7 +294,7 @@ class SharedChatHistoryStore(
     ): LoadedChatSessionPage? = database.withReadTransaction {
         val session = dao.getSession(sessionId) ?: return@withReadTransaction null
         val totalCount = dao.getMessageCountForSession(session.id)
-        val tailEntities = dao.getLatestAlignedMessagesForSession(session.id, limit)
+        val tailEntities = dao.getLatestAlignedMessagesForSession(session.id, limit, totalCount)
         val loadedFromPosition = tailEntities.firstOrNull()?.position ?: 0
         LoadedChatSessionPage(
             session = session.toPersistedChatSession(
@@ -320,15 +321,7 @@ class SharedChatHistoryStore(
         beforePosition: Int,
     ): List<PersistedChatMessage> = database.withReadTransaction {
         if (beforePosition <= 0) return@withReadTransaction emptyList()
-        val result = ArrayList<PersistedChatMessage>(beforePosition)
-        var start = 0
-        while (start < beforePosition) {
-            val end = minOf(start + ChatHistoryMessageReadBatchSize, beforePosition)
-            val batch = dao.getMessagesForSessionInPositionRange(sessionId, start, end)
-            batch.forEach { entity -> result.add(entity.decodePersistedChatMessage()) }
-            start = end
-        }
-        result
+        dao.readMessageRange(sessionId, 0, beforePosition) { it.decodePersistedChatMessage() }
     }
 
     suspend fun getLastActiveMessageIdBeforePosition(
@@ -361,7 +354,14 @@ class SharedChatHistoryStore(
         mapSessions { it }
 
     internal suspend fun <T : Any> mapSessions(transform: (PersistedChatSession) -> T): List<T> =
-        dao.getSessions().mapNotNull { session -> load(session.id)?.let(transform) }
+        database.withReadTransaction {
+            dao.getSessions().map { session -> transform(session.loadMessages()) }
+        }
+
+    suspend fun loadIndex(): Pair<List<Pair<String, String>>, String> = database.withReadTransaction {
+        val titles = loadSessionTitles()
+        titles to resolveSharedCurrentSessionId(loadCurrentSessionId(), titles.map { it.first })
+    }
 
     /** Session ids and titles in display order, without decoding any message. */
     suspend fun loadSessionTitles(): List<Pair<String, String>> =
@@ -369,19 +369,14 @@ class SharedChatHistoryStore(
 
     suspend fun load(sessionId: String): PersistedChatSession? = database.withReadTransaction {
         val session = dao.getSession(sessionId) ?: return@withReadTransaction null
-        val entities = runCatching {
-            dao.getAllMessagesForSessionBatched(session.id)
-        }.getOrElse {
-            dao.getMessageSummariesForSession(session.id).map { summary ->
-                checkNotNull(loadMessageEntityInChunks(summary)) {
-                    "Unable to read stored chat message ${summary.id}."
-                }
-            }
-        }
-        session.toPersistedChatSession(
-            messages = entities.map { it.decodePersistedChatMessage() },
-        )
+        session.loadMessages()
     }
+
+    private suspend fun ChatSessionEntity.loadMessages() = toPersistedChatSession(
+        messages = dao.readMessageRange(id, 0, dao.getMessageCountForSession(id)) {
+            it.decodePersistedChatMessage()
+        },
+    )
 
     /**
      * Writes a fixed template session (e.g. a showcase demo) only when its stored messages differ.
@@ -442,6 +437,10 @@ class SharedChatHistoryStore(
 
     suspend fun getAgentMessageEntryIds(sessionId: String, messageId: String): List<String> =
         dao.getAgentMessageRefs(sessionId, messageId).map(ChatAgentMessageRefEntity::piEntryId)
+
+    suspend fun saveTurnReferences(turn: ChatTurnReferences) = writeMutex.withLock {
+        dao.saveTurnReferences(turn)
+    }
 
     suspend fun upsertAgentSessionMetadata(
         chatSessionId: String,
@@ -581,6 +580,7 @@ class SharedChatHistoryStore(
         titleOverride: String? = null,
         hasCustomTitle: Boolean = false,
         basePosition: Int = 0,
+        makeCurrent: Boolean = true,
     ) = writeMutex.withLock {
         val messageEntities = messages.mapIndexed { index, message ->
             val json = message.toJsonObject()
@@ -629,30 +629,16 @@ class SharedChatHistoryStore(
                 workspaceFileRefs = workspaceFileRefs,
                 basePosition = basePosition,
             )
-            dao.upsertMeta(
-                ChatStateMetaEntity(
-                    currentSessionId = sessionId,
-                    roomMigrationComplete = true,
-                    workspaceFileRefsComplete = true,
+            if (makeCurrent) {
+                dao.upsertMeta(
+                    ChatStateMetaEntity(
+                        currentSessionId = sessionId,
+                        roomMigrationComplete = true,
+                        workspaceFileRefsComplete = true,
+                    )
                 )
-            )
+            }
         }
-    }
-
-    private suspend fun loadMessageEntityInChunks(summary: ChatMessageSummaryEntity): ChatMessageEntity? {
-        val jsonLength = dao.getMessageJsonLength(summary.sessionId, summary.id) ?: return null
-        if (jsonLength <= 0) return summary.toMessageEntity("")
-        val builder = StringBuilder(jsonLength)
-        var start = 1
-        while (start <= jsonLength) {
-            val requestedLength = minOf(MessageJsonChunkSize, jsonLength - start + 1)
-            val chunk = dao.getMessageJsonChunk(summary.sessionId, summary.id, start, requestedLength)
-                ?: return null
-            if (chunk.isEmpty()) return null
-            builder.append(chunk)
-            start += requestedLength
-        }
-        return summary.toMessageEntity(builder.toString())
     }
 }
 
@@ -678,55 +664,17 @@ private fun ChatSessionEntity.toPersistedChatSession(
     selectedModelKey = selectedModelKey,
 )
 
-private fun ChatMessageEntity.decodePersistedChatMessage(): PersistedChatMessage =
-    runCatching {
-        val json = Json.parseToJsonElement(messageJson).jsonObject
-        json.toPersistedChatMessage(
-            fallbackId = id,
-            fallbackCreatedAtMillis = createdAtMillis ?: 0,
-            fallbackResponseGroupId = responseGroupId.orEmpty(),
-            fallbackDisplayKind = displayKind.orEmpty(),
-        )
-    }.getOrElse {
-        // Preserve the original payload for recovery and the next write. A corrupt
-        // row must not disappear merely because structured decoding failed.
-        PersistedChatMessage(
-            id = id,
-            text = text,
-            fromUser = author.equals("User", ignoreCase = true),
-            createdAtMillis = createdAtMillis ?: 0L,
-            responseGroupId = responseGroupId.orEmpty(),
-            displayKind = PersistedMessageDisplayKind.entries.firstOrNull { it.name == displayKind }
-                ?: PersistedMessageDisplayKind.Standard,
-            providerPayloadJson = messageJson,
-        )
+internal fun ChatMessageEntity.decodePersistedChatMessage(): PersistedChatMessage {
+    val json = Json.parseToJsonElement(messageJson).jsonObject
+    check(json.string("id") == id) {
+        "Invalid stored chat message."
     }
-
-private fun ChatMessageSummaryEntity.toMessageEntity(messageJson: String) = ChatMessageEntity(
-    sessionId = sessionId,
-    id = id,
-    position = position,
-    messageJson = messageJson,
-    author = author,
-    text = text,
-    createdAtMillis = createdAtMillis,
-    responseGroupId = responseGroupId,
-    displayKind = displayKind,
-    messageSchemaVersion = messageSchemaVersion,
-    isIncomplete = isIncomplete,
-)
-
-private fun ChatMessageSummaryEntity.toPersistedChatMessage(messageJson: String = "") =
-    PersistedChatMessage(
-        id = id,
-        text = text,
-        fromUser = author.equals("User", ignoreCase = true),
-        createdAtMillis = createdAtMillis ?: 0L,
-        responseGroupId = responseGroupId.orEmpty(),
-        displayKind = PersistedMessageDisplayKind.entries.firstOrNull { it.name == displayKind }
-            ?: PersistedMessageDisplayKind.Standard,
-        providerPayloadJson = messageJson,
+    return json.toPersistedChatMessage(
+        fallbackCreatedAtMillis = createdAtMillis ?: 0,
+        fallbackResponseGroupId = responseGroupId.orEmpty(),
+        fallbackDisplayKind = displayKind.orEmpty(),
     )
+}
 
 private fun List<PersistedChatMessage>.allBranchMessageIds(): Set<String> = buildSet {
     fun collect(message: PersistedChatMessage) {
@@ -737,7 +685,6 @@ private fun List<PersistedChatMessage>.allBranchMessageIds(): Set<String> = buil
 }
 
 private const val WorkspaceFileRefQueryChunkSize = 500
-private const val MessageJsonChunkSize = 64 * 1024
 
 private fun List<PersistedChatMessage>.toWorkspaceFileRefs(
     sessionId: String,
@@ -758,14 +705,13 @@ private fun PersistedChatMessage.collectWorkspaceFilePathsForIndex(): List<Strin
         }).distinct()
 
 private fun JsonObject.toPersistedChatMessage(
-    fallbackId: String = "",
     fallbackCreatedAtMillis: Long = 0,
     fallbackResponseGroupId: String = "",
     fallbackDisplayKind: String = "",
 ): PersistedChatMessage = PersistedChatMessage(
-    id = string("id").ifBlank { fallbackId },
+    id = string("id").also { check(it.isNotBlank()) },
     text = string("text"),
-    fromUser = get("fromUser")?.jsonPrimitive?.booleanOrNull ?: false,
+    fromUser = checkNotNull(get("fromUser")?.jsonPrimitive?.booleanOrNull),
     isError = get("isError")?.jsonPrimitive?.booleanOrNull ?: false,
     status = string("status"),
     statusDetail = string("statusDetail"),
@@ -791,28 +737,24 @@ private fun JsonObject.toPersistedChatMessage(
     } ?: PersistedMessageDisplayKind.Standard,
     selectedUserBranchIndex = get("selectedUserBranchIndex")
         ?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
-    userBranches = (get("userBranches") as? JsonArray).orEmpty().mapNotNull { branchElement ->
-        (branchElement as? JsonArray)?.mapNotNull { messageElement ->
-            (messageElement as? JsonObject)?.toPersistedChatMessage()
-        }
+    userBranches = get("userBranches")?.jsonArray.orEmpty().map { branch ->
+        branch.jsonArray.map { message -> message.jsonObject.toPersistedChatMessage() }
     },
-    tools = (get("tools") as? JsonArray).orEmpty().mapNotNull(::parsePersistedChatTool),
-    responseBlocks = (get("responseBlocks") as? JsonArray).orEmpty().mapNotNull { element ->
-        val block = element as? JsonObject ?: return@mapNotNull null
-        val type = PersistedAssistantResponseBlockType.entries.firstOrNull {
-            it.name == block.string("type")
-        } ?: return@mapNotNull null
+    tools = get("tools")?.jsonArray.orEmpty().map(::parsePersistedChatTool),
+    responseBlocks = get("responseBlocks")?.jsonArray.orEmpty().map { element ->
+        val block = element.jsonObject
+        val type = PersistedAssistantResponseBlockType.entries.first { it.name == block.string("type") }
         PersistedAssistantResponseBlock(
             id = block.string("id"),
             type = type,
             text = block.string("text"),
-            tools = (block["tools"] as? JsonArray).orEmpty().mapNotNull(::parsePersistedChatTool),
+            tools = block["tools"]?.jsonArray.orEmpty().map(::parsePersistedChatTool),
             reasoningTrace = (block["reasoningTrace"] as? JsonObject)?.toPersistedReasoningTrace(),
             statusDetail = block.string("statusDetail"),
         )
     },
-    attachments = (get("attachments") as? JsonArray).orEmpty().mapNotNull { element ->
-        val attachment = element as? JsonObject ?: return@mapNotNull null
+    attachments = get("attachments")?.jsonArray.orEmpty().map { element ->
+        val attachment = element.jsonObject
         PersistedChatAttachment(
             id = attachment.string("id"),
             name = attachment.string("name"),
@@ -848,7 +790,12 @@ private fun JsonObject.toPersistedChatMessage(
                 ?.coerceAtLeast(1) ?: 1,
         )
     },
-)
+).also { message ->
+    if (message.userBranches.isNotEmpty()) {
+        check(message.selectedUserBranchIndex in message.userBranches.indices)
+        check(message.userBranches.all { it.isNotEmpty() })
+    }
+}
 
 private fun PersistedChatMessage.toJsonObject(): JsonObject = buildJsonObject {
     put("id", id)
@@ -935,8 +882,8 @@ private fun PersistedChatMessage.toJsonObject(): JsonObject = buildJsonObject {
     }
 }
 
-private fun parsePersistedChatTool(element: kotlinx.serialization.json.JsonElement): PersistedChatTool? {
-    val tool = element as? JsonObject ?: return null
+private fun parsePersistedChatTool(element: kotlinx.serialization.json.JsonElement): PersistedChatTool {
+    val tool = element.jsonObject
     return PersistedChatTool(
         id = tool.string("id"),
         name = tool.string("name"),
@@ -974,8 +921,8 @@ private fun PersistedChatTool.toJsonObject(): JsonObject = buildJsonObject {
 private fun JsonObject.toPersistedReasoningTrace(): PersistedReasoningTrace = PersistedReasoningTrace(
     id = string("id"),
     rawText = string("rawText"),
-    chunks = (get("chunks") as? JsonArray).orEmpty().mapNotNull { element ->
-        val chunk = element as? JsonObject ?: return@mapNotNull null
+    chunks = get("chunks")?.jsonArray.orEmpty().map { element ->
+        val chunk = element.jsonObject
         PersistedReasoningSummaryChunk(
             id = chunk.string("id"),
             title = chunk.string("title"),
@@ -986,8 +933,7 @@ private fun JsonObject.toPersistedReasoningTrace(): PersistedReasoningTrace = Pe
             timelineOrder = chunk.long("timelineOrder"),
         )
     },
-    toolInvocations = (get("toolInvocations") as? JsonArray).orEmpty()
-        .mapNotNull(::parsePersistedChatTool),
+    toolInvocations = get("toolInvocations")?.jsonArray.orEmpty().map(::parsePersistedChatTool),
     latestStatusText = string("latestStatusText"),
     startedAtMillis = long("startedAtMillis"),
     completedAtMillis = get("completedAtMillis")?.jsonPrimitive?.contentOrNull?.toLongOrNull(),

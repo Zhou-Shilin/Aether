@@ -69,7 +69,6 @@ import com.zhousl.aether.data.SessionExecutionState
 import com.zhousl.aether.data.SessionTurnEvent
 import com.zhousl.aether.data.SessionTurnOutcome
 import com.zhousl.aether.data.SessionTurnRequest
-import com.zhousl.aether.data.parseChatSessions
 import com.zhousl.aether.data.parseCustomHeaders
 import com.zhousl.aether.data.parseProviderConfigs
 import com.zhousl.aether.data.serializeProviderConfigs
@@ -467,9 +466,10 @@ internal suspend fun AetherViewModel.buildFullAppExportJson(
 internal fun AetherViewModel.parseFullAppImport(
         json: JSONObject,
         installedSkills: List<InstalledSkill>,
+        decodedSessions: List<ChatSession>,
     ): AetherViewModel.ImportedAppData {
         val sessions = sanitizeImportedSessions(
-            sessions = parseChatSessions(json.optJSONArray("sessions")?.toString().orEmpty()),
+            sessions = decodedSessions,
             installedSkillIds = installedSkills.map { it.id }.toSet(),
         )
         val piSessions = buildMap {

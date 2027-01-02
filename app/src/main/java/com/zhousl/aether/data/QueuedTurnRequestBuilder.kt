@@ -2,7 +2,7 @@ package com.zhousl.aether.data
 
 import com.zhousl.aether.ui.ChatMessage
 import com.zhousl.aether.ui.ChatSession
-import com.zhousl.aether.ui.syncActiveBranches
+import com.zhousl.aether.ui.hasUnloadedHistory
 
 internal class QueuedTurnRequestBuilder(
     private val chatStateStore: ChatStateStore,
@@ -29,6 +29,7 @@ internal class QueuedTurnRequestBuilder(
             )
             selection = QueuedTurnSelection(
                 requestMessages = updatedSession.messages,
+                loadedFromPosition = updatedSession.loadedFromPosition,
                 selectedSkillIds = updatedSession.selectedSkillIds,
                 activeSkills = updatedSession.activeSkills,
                 activeMcpServerIds = updatedSession.activeMcpServerIds,
@@ -51,6 +52,7 @@ internal class QueuedTurnRequestBuilder(
                 fallbackModelKey = resolveDefaultChatModelKey(baseSettings, providerConfigs),
             ),
             requestMessages = selection.requestMessages,
+            loadedFromPosition = selection.loadedFromPosition,
             selectedSkillIds = selection.selectedSkillIds,
             activeSkills = selection.activeSkills,
             activeMcpServerIds = selection.activeMcpServerIds,
@@ -62,6 +64,7 @@ internal class QueuedTurnRequestBuilder(
 
     private data class QueuedTurnSelection(
         val requestMessages: List<ChatMessage> = emptyList(),
+        val loadedFromPosition: Int = 0,
         val selectedSkillIds: List<String> = emptyList(),
         val activeSkills: List<ActiveSkillContext> = emptyList(),
         val activeMcpServerIds: List<String> = emptyList(),
@@ -76,8 +79,17 @@ internal fun buildQueuedTurnSession(
     queuedInput: ChatMessage,
     baseMessages: List<ChatMessage> = emptyList(),
 ): ChatSession {
-    val currentMessages = session.messages.ifEmpty { baseMessages }
-    return session.withDerivedMessages(
-        syncActiveBranches(currentMessages + queuedInput)
+    val loaded = session.withRetainedWindow(baseMessages)
+    return loaded.withDerivedMessages(loaded.messages + queuedInput)
+}
+
+/** A retained turn owns a suffix, not necessarily the entire conversation. */
+internal fun ChatSession.withRetainedWindow(retained: List<ChatMessage>): ChatSession {
+    if (!hasUnloadedHistory()) return this
+    check(retained.isNotEmpty() && retained.size <= messageCount) { "Missing retained conversation." }
+    return copy(
+        messages = retained,
+        metadataOnly = false,
+        loadedFromPosition = messageCount - retained.size,
     )
 }
