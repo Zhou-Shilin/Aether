@@ -392,7 +392,7 @@ internal fun AetherViewModel.scheduleFollowUpTourAfterFirstReply() {
     }
 
 internal fun AetherViewModel.persistCurrentSessionId(sessionId: String) {
-        chatStateStore.update { persisted ->
+        chatStateStore.update(writeIntent = PersistedChatWriteIntent.SelectSession) { persisted ->
             persisted.copy(
                 sessions = persisted.sessions.withMessagesOnlyForSession(sessionId),
                 currentSessionId = sessionId,
@@ -407,7 +407,7 @@ internal suspend fun AetherViewModel.hydrateCurrentSessionMessages(persisted: Pe
         if (currentSession.messages.isNotEmpty() || currentSession.messageCount <= 0) return persisted
         val loadedSession = runCatchingPreservingCancellation {
             withContext(Dispatchers.IO) {
-                runtime.chatRepository.getSessionWithMessages(currentSessionId)
+                runtime.chatRepository.getSessionTail(currentSessionId)
             }
         }.getOrElse { throwable ->
             if (throwable is CancellationException) throw throwable
@@ -433,7 +433,7 @@ internal fun AetherViewModel.persistSessionSelection(
             persistCurrentSessionId(sessionId)
             return
         }
-        chatStateStore.update { persisted ->
+        chatStateStore.update(writeIntent = PersistedChatWriteIntent.SelectSession) { persisted ->
             persisted.copy(
                 sessions = replaceOrPrependSession(persisted.sessions, loadedSession)
                     .withMessagesOnlyForSession(sessionId),
@@ -458,7 +458,7 @@ internal fun List<ChatSession>.withMessagesOnlyForSession(sessionId: String): Li
             if (session.id == sessionId) {
                 session
             } else {
-                session.copy(messages = emptyList())
+                session.copy(messages = emptyList(), loadedFromPosition = 0)
             }
         }
 

@@ -233,7 +233,12 @@ class ChatStateStore(
                     if (localSession == null || repositorySession.id != currentSessionId) {
                         repositorySession
                     } else {
-                        localSession.withDerivedMessages(
+                        localSession.copy(
+                            loadedFromPosition = maxOf(
+                                localSession.loadedFromPosition,
+                                repositorySession.loadedFromPosition,
+                            ),
+                        ).withDerivedMessages(
                             mergeMessages(
                                 repositoryMessages = repositorySession.messages,
                                 localMessages = localSession.messages,
@@ -272,6 +277,67 @@ class ChatStateStore(
                     add(localMessage)
                 }
             }
+        }
+    }
+
+    fun mergeLoadedOlderMessages(
+        sessionId: String,
+        olderMessages: List<ChatMessage>,
+        newLoadedFromPosition: Int,
+    ): ChatSession? {
+        return synchronized(updateLock) {
+            val current = _state.value
+            val index = current.sessions.indexOfFirst { it.id == sessionId }
+            if (index < 0) return@synchronized null
+            val existing = current.sessions[index]
+            if (existing.loadedFromPosition <= newLoadedFromPosition) return@synchronized existing
+            val existingIds = existing.messages.mapTo(HashSet(existing.messages.size)) { it.id }
+            val uniqueOlder = olderMessages.filterNot { it.id in existingIds }
+            val mergedMessages = uniqueOlder + existing.messages
+            val updatedSession = existing.copy(
+                messages = mergedMessages,
+                loadedFromPosition = newLoadedFromPosition.coerceAtLeast(0),
+                messageCount = maxOf(existing.messageCount, newLoadedFromPosition.coerceAtLeast(0) + mergedMessages.size),
+            )
+            val updatedSessions = current.sessions.toMutableList().apply {
+                set(index, updatedSession)
+            }
+            val updatedState = current.copy(sessions = updatedSessions)
+            _state.value = updatedState
+            latestPending = latestPending?.let { pending ->
+                if (pending.primaryState == null) {
+                    pending
+                } else {
+                    val pendingIndex = pending.primaryState.sessions.indexOfFirst { it.id == sessionId }
+                    if (pendingIndex < 0) {
+                        pending
+                    } else {
+                        val pendingSession = pending.primaryState.sessions[pendingIndex]
+                        if (pendingSession.loadedFromPosition <= newLoadedFromPosition) {
+                            pending
+                        } else {
+                            val pendingIds = pendingSession.messages.mapTo(HashSet(pendingSession.messages.size)) { it.id }
+                            val mergedPendingMessages = olderMessages.filterNot { it.id in pendingIds } + pendingSession.messages
+                            val mergedPendingSession = pendingSession.copy(
+                                messages = mergedPendingMessages,
+                                loadedFromPosition = newLoadedFromPosition.coerceAtLeast(0),
+                                messageCount = maxOf(
+                                    pendingSession.messageCount,
+                                    newLoadedFromPosition.coerceAtLeast(0) + mergedPendingMessages.size,
+                                ),
+                            )
+                            pending.copy(
+                                primaryState = pending.primaryState.copy(
+                                    sessions = pending.primaryState.sessions.toMutableList().apply {
+                                        set(pendingIndex, mergedPendingSession)
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            updatedSession
         }
     }
 
@@ -339,6 +405,8 @@ class ChatStateStore(
         updated: PersistedChatState,
     ): PersistedChatWriteIntent = when {
         pendingIntent == null -> writeIntent
+        writeIntent == PersistedChatWriteIntent.SelectSession &&
+            pendingIntent != PersistedChatWriteIntent.SelectSession -> pendingIntent
         writeIntent == PersistedChatWriteIntent.SyncSnapshot &&
             updated.sessions.isEmpty() &&
             (pendingIntent == PersistedChatWriteIntent.DeleteSession ||

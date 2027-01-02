@@ -163,12 +163,17 @@ internal fun AetherViewModel.createSession(
 internal fun ChatSession.withMessages(messages: List<ChatMessage>): ChatSession {
         val syncedMessages = syncActiveBranches(messages)
         val metadata = deriveSessionMetadata(syncedMessages)
+        val preserveStoredTitle = hasCustomTitle || (loadedFromPosition > 0 && title.isNotBlank())
         return copy(
-            title = if (hasCustomTitle) title else metadata.title,
-            preview = metadata.preview,
+            title = if (preserveStoredTitle) title else metadata.title,
+            preview = if (syncedMessages.isEmpty() && loadedFromPosition > 0 && preview.isNotBlank()) {
+                preview
+            } else {
+                metadata.preview
+            },
             messages = syncedMessages,
-            messageCount = syncedMessages.size,
-            lastMessageAtMillis = syncedMessages.maxOfOrNull { it.createdAtMillis },
+            messageCount = loadedFromPosition + syncedMessages.size,
+            lastMessageAtMillis = syncedMessages.maxOfOrNull { it.createdAtMillis } ?: lastMessageAtMillis,
         )
     }
 

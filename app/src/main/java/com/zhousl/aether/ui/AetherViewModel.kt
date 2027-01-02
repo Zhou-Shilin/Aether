@@ -204,6 +204,7 @@ class AetherViewModel(
     private val _transientMessages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
     private var didEvaluateWorkspaceMode = false
     private var selectSessionJob: Job? = null
+    private var loadOlderMessagesJob: Job? = null
     private var providerAuthJob: Job? = null
     private var extensionSendHookJob: Job? = null
     private var settingsSaveJob: Job? = null
@@ -1809,11 +1810,13 @@ class AetherViewModel(
 
     fun selectSession(sessionId: String) {
         selectSessionJob?.cancel()
+        loadOlderMessagesJob?.cancel()
         _uiState.update { current ->
             current.copy(
                 currentScreen = AppScreen.Chat,
                 sessions = current.sessions.withMessagesOnlyForSession(sessionId),
                 currentSessionId = sessionId,
+                loadingOlderMessagesSessionId = null,
                 draftInput = "",
                 draftAttachments = emptyList(),
                 draftSelectedModelKey = "",
@@ -1834,7 +1837,7 @@ class AetherViewModel(
             } else {
                 runCatchingPreservingCancellation {
                     withContext(Dispatchers.IO) {
-                        runtime.chatRepository.getSessionWithMessages(sessionId)
+                        runtime.chatRepository.getSessionTail(sessionId)
                     }
                 }.getOrElse { throwable ->
                     if (throwable is CancellationException) throw throwable
@@ -1861,6 +1864,65 @@ class AetherViewModel(
                 }
             }
             persistSessionSelection(sessionId, loadedSession)
+        }
+    }
+
+    fun loadOlderMessages(sessionId: String = _uiState.value.currentSessionId) {
+        if (sessionId == DraftSessionId) return
+        val snapshot = _uiState.value
+        val session = snapshot.sessions.firstOrNull { it.id == sessionId } ?: return
+        if (!session.hasOlderMessages) return
+        if (snapshot.loadingOlderMessagesSessionId == sessionId && loadOlderMessagesJob?.isActive == true) return
+        val beforePosition = session.loadedFromPosition
+        _uiState.update { current ->
+            if (current.currentSessionId != sessionId) current
+            else current.copy(loadingOlderMessagesSessionId = sessionId)
+        }
+        loadOlderMessagesJob = viewModelScope.launch {
+            try {
+                val (newLoadedFromPosition, olderMessages) = runCatchingPreservingCancellation {
+                    withContext(Dispatchers.IO) {
+                        runtime.chatRepository.loadOlderMessagesForSession(
+                            sessionId = sessionId,
+                            beforePosition = beforePosition,
+                        )
+                    }
+                }.getOrElse { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    diagnosticLogger.exception(
+                        category = "storage",
+                        event = "load_older_messages_failed",
+                        throwable = throwable,
+                        level = "warn",
+                        sessionId = sessionId,
+                    )
+                    return@launch
+                }
+                val merged = chatStateStore.mergeLoadedOlderMessages(
+                    sessionId = sessionId,
+                    olderMessages = olderMessages,
+                    newLoadedFromPosition = newLoadedFromPosition,
+                )
+                if (merged != null) {
+                    _uiState.update { current ->
+                        if (current.sessions.none { it.id == sessionId }) {
+                            current
+                        } else {
+                            current.copy(
+                                sessions = replaceOrPrependSession(current.sessions, merged),
+                            )
+                        }
+                    }
+                }
+            } finally {
+                _uiState.update { current ->
+                    if (current.loadingOlderMessagesSessionId == sessionId) {
+                        current.copy(loadingOlderMessagesSessionId = null)
+                    } else {
+                        current
+                    }
+                }
+            }
         }
     }
 
@@ -2149,6 +2211,7 @@ class AetherViewModel(
         var didUpdate = false
         var updatedSessionForPersistence: ChatSession? = null
         var removedSessionForPersistence = false
+        var shouldLoadOlderAfterTrim = false
         var removedMessageIds = emptyList<String>()
 
         _uiState.update { current ->
@@ -2163,9 +2226,11 @@ class AetherViewModel(
             val trimmedMessages = session.messages.take(trimFromIndex)
             val removedMessages = session.messages.drop(trimFromIndex)
             removedMessageIds = removedMessages.map { it.id }
+            val sessionEmptyAfterDelete = trimmedMessages.isEmpty() && !session.hasOlderMessages
+            shouldLoadOlderAfterTrim = trimmedMessages.isEmpty() && session.hasOlderMessages
             val updatedSessions = current.sessions.toMutableList().apply {
                 removeAt(sessionIndex)
-                if (trimmedMessages.isNotEmpty()) {
+                if (!sessionEmptyAfterDelete) {
                     val updatedSession = session.withMessages(trimmedMessages)
                     updatedSessionForPersistence = updatedSession
                     add(sessionIndex.coerceAtMost(size), updatedSession)
@@ -2178,18 +2243,18 @@ class AetherViewModel(
             current.copy(
                 sessions = updatedSessions,
                 currentSessionId = when {
-                    trimmedMessages.isEmpty() && current.currentSessionId == sessionId -> DraftSessionId
+                    sessionEmptyAfterDelete && current.currentSessionId == sessionId -> DraftSessionId
                     else -> current.currentSessionId
                 },
                 draftSelectedSkillIds = if (
-                    trimmedMessages.isEmpty() && current.currentSessionId == sessionId
+                    sessionEmptyAfterDelete && current.currentSessionId == sessionId
                 ) {
                     emptyList()
                 } else {
                     current.draftSelectedSkillIds
                 },
                 draftSelectedMcpServerIds = if (
-                    trimmedMessages.isEmpty() && current.currentSessionId == sessionId
+                    sessionEmptyAfterDelete && current.currentSessionId == sessionId
                 ) {
                     emptyList()
                 } else {
@@ -2244,6 +2309,9 @@ class AetherViewModel(
                     )
                 } else {
                     updatedSessionForPersistence?.let { persistSessionSnapshotAndFlush(it) }
+                    if (shouldLoadOlderAfterTrim) {
+                        loadOlderMessages(sessionId)
+                    }
                     if (sharedWorkspaceFilePaths.isNotEmpty()) {
                         scheduleSessionRuntimeDataCleanup(
                             sessionIds = emptyList(),

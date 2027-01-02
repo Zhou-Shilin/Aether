@@ -9,13 +9,19 @@ import com.zhousl.aether.ui.syncActiveBranches
 internal fun ChatSession.withDerivedMessages(
     messages: List<ChatMessage>,
 ): ChatSession {
-    val metadata = deriveSessionMetadata(messages)
+    val synced = syncActiveBranches(messages)
+    val metadata = deriveSessionMetadata(synced)
+    val preserveStoredTitle = hasCustomTitle || (loadedFromPosition > 0 && title.isNotBlank())
     return copy(
-        title = if (hasCustomTitle) title else metadata.first,
-        preview = metadata.second,
-        messages = syncActiveBranches(messages),
-        messageCount = messages.size,
-        lastMessageAtMillis = messages.maxOfOrNull { it.createdAtMillis },
+        title = if (preserveStoredTitle) title else metadata.first,
+        preview = if (synced.isEmpty() && loadedFromPosition > 0 && preview.isNotBlank()) {
+            preview
+        } else {
+            metadata.second
+        },
+        messages = synced,
+        messageCount = loadedFromPosition + synced.size,
+        lastMessageAtMillis = synced.maxOfOrNull { it.createdAtMillis } ?: lastMessageAtMillis,
     )
 }
 

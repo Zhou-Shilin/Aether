@@ -69,12 +69,104 @@ interface ChatHistoryDao {
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND position >= 0 ORDER BY position ASC")
     suspend fun getMessagesForSession(sessionId: String): List<ChatMessageEntity>
 
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND position >= 0 ORDER BY position DESC LIMIT :limit")
+    suspend fun getLatestMessagesForSession(
+        sessionId: String,
+        limit: Int,
+    ): List<ChatMessageEntity>
+
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND position >= 0 AND position < :beforePosition ORDER BY position DESC LIMIT :limit")
+    suspend fun getMessagesForSessionBeforePosition(
+        sessionId: String,
+        beforePosition: Int,
+        limit: Int,
+    ): List<ChatMessageEntity>
+
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND responseGroupId = :responseGroupId AND position >= 0 AND position < :beforePosition ORDER BY position ASC")
+    suspend fun getEarlierMessagesForResponseGroup(
+        sessionId: String,
+        responseGroupId: String,
+        beforePosition: Int,
+    ): List<ChatMessageEntity>
+
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND position >= :fromPosition AND position < :toPosition ORDER BY position ASC")
     suspend fun getMessagesForSessionInPositionRange(
         sessionId: String,
         fromPosition: Int,
         toPosition: Int,
     ): List<ChatMessageEntity>
+
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId AND position >= :fromPosition ORDER BY position ASC LIMIT :limit")
+    suspend fun getMessageBatchForSession(
+        sessionId: String,
+        fromPosition: Int,
+        limit: Int,
+    ): List<ChatMessageEntity>
+
+    @Query("SELECT id FROM chat_messages WHERE sessionId = :sessionId AND position >= :fromPosition")
+    suspend fun getActiveMessageIdsFromPosition(
+        sessionId: String,
+        fromPosition: Int,
+    ): List<String>
+
+    @Query("SELECT id FROM chat_messages WHERE sessionId = :sessionId AND position >= 0 AND position < :beforePosition ORDER BY position DESC LIMIT 1")
+    suspend fun getLastActiveMessageIdBeforePosition(
+        sessionId: String,
+        beforePosition: Int,
+    ): String?
+
+    @Query("SELECT * FROM chat_messages WHERE hasUsageStatistics = 1 AND position >= 0 ORDER BY sessionId ASC, position ASC")
+    suspend fun getUsageStatisticsMessages(): List<ChatMessageEntity>
+
+    suspend fun getLatestAlignedMessagesForSession(
+        sessionId: String,
+        limit: Int = DefaultInitialTailMessageLimit,
+    ): List<ChatMessageEntity> {
+        if (limit <= 0) return emptyList()
+        val tail = getLatestMessagesForSession(sessionId, limit).asReversed()
+        return prependSplitResponseGroupPrefix(sessionId, tail)
+    }
+
+    suspend fun getOlderAlignedMessagesForSession(
+        sessionId: String,
+        beforePosition: Int,
+        limit: Int = DefaultOlderMessagePageSize,
+    ): List<ChatMessageEntity> {
+        if (beforePosition <= 0 || limit <= 0) return emptyList()
+        val page = getMessagesForSessionBeforePosition(sessionId, beforePosition, limit).asReversed()
+        return prependSplitResponseGroupPrefix(sessionId, page)
+    }
+
+    private suspend fun prependSplitResponseGroupPrefix(
+        sessionId: String,
+        entities: List<ChatMessageEntity>,
+    ): List<ChatMessageEntity> {
+        val first = entities.firstOrNull() ?: return entities
+        val responseGroupId = first.responseGroupId?.takeIf(String::isNotBlank) ?: return entities
+        if (first.position <= 0) return entities
+        val groupPrefix = getEarlierMessagesForResponseGroup(
+            sessionId = sessionId,
+            responseGroupId = responseGroupId,
+            beforePosition = first.position,
+        )
+        return if (groupPrefix.isEmpty()) entities else groupPrefix + entities
+    }
+
+    suspend fun getAllMessagesForSessionBatched(
+        sessionId: String,
+        batchSize: Int = ChatHistoryMessageReadBatchSize,
+    ): List<ChatMessageEntity> {
+        val result = ArrayList<ChatMessageEntity>()
+        var nextPosition = 0
+        while (true) {
+            val batch = getMessageBatchForSession(sessionId, nextPosition, batchSize)
+            if (batch.isEmpty()) break
+            result.addAll(batch)
+            if (batch.size < batchSize) break
+            nextPosition = batch.last().position + 1
+        }
+        return result
+    }
 
     @Query("""
         SELECT sessionId, COUNT(*) AS messageCount, MAX(COALESCE(createdAtMillis, 0)) AS lastMessageAtMillis
@@ -206,28 +298,44 @@ interface ChatHistoryDao {
         messages: List<ChatMessageEntity>,
         retainedAgentMessageIds: Set<String>,
         workspaceFileRefs: List<ChatWorkspaceFileRefEntity> = emptyList(),
+        basePosition: Int = 0,
     ) {
-        val canonical = canonicalActiveChatMessages(sessionId, messages)
+        val canonical = canonicalActiveChatMessages(sessionId, messages, basePosition = basePosition)
         val retainedMessageIds = retainedAgentMessageIds + canonical.map(ChatMessageEntity::id)
-        // Retain branch-only IDs from the snapshot; they have no row in chat_messages.
-        getAgentMessageRefs(sessionId)
-            .asSequence()
-            .map(ChatAgentMessageRefEntity::aetherMessageId)
-            .distinct()
-            .filterNot(retainedMessageIds::contains)
-            .toList()
-            .chunked(ChatHistoryAgentRefSyncChunkSize)
-            .forEach { batch -> deleteAgentMessageRefsForMessages(sessionId, batch) }
+        if (basePosition == 0) {
+            // Retain branch-only IDs from the snapshot; they have no row in chat_messages.
+            getAgentMessageRefs(sessionId)
+                .asSequence()
+                .map(ChatAgentMessageRefEntity::aetherMessageId)
+                .distinct()
+                .filterNot(retainedMessageIds::contains)
+                .toList()
+                .chunked(ChatHistoryAgentRefSyncChunkSize)
+                .forEach { batch -> deleteAgentMessageRefsForMessages(sessionId, batch) }
+        } else {
+            // Unloaded prefix rows [0, basePosition) are preserved untouched; only prune refs
+            // for messages previously in the loaded suffix that were removed.
+            getActiveMessageIdsFromPosition(sessionId, basePosition)
+                .asSequence()
+                .distinct()
+                .filterNot(retainedMessageIds::contains)
+                .toList()
+                .chunked(ChatHistoryAgentRefSyncChunkSize)
+                .forEach { batch -> deleteAgentMessageRefsForMessages(sessionId, batch) }
+        }
         val existingCount = getMessageCountForSession(sessionId)
+        val canonicalEndPosition = basePosition + canonical.size
         var firstChangedPosition: Int? = null
-        for (startPosition in canonical.indices step ChatHistoryMessageSyncChunkSize) {
-            val endPosition = minOf(startPosition + ChatHistoryMessageSyncChunkSize, canonical.size)
+        for (offset in canonical.indices step ChatHistoryMessageSyncChunkSize) {
+            val endOffset = minOf(offset + ChatHistoryMessageSyncChunkSize, canonical.size)
+            val startPosition = basePosition + offset
+            val endPosition = basePosition + endOffset
             val existingBatch = getMessagesForSessionInPositionRange(sessionId, startPosition, endPosition)
-            val incomingBatch = canonical.subList(startPosition, endPosition)
+            val incomingBatch = canonical.subList(offset, endOffset)
             firstChangedPosition = firstChangedMessagePosition(existingBatch, incomingBatch, startPosition)
             if (firstChangedPosition != null) break
         }
-        val syncFromPosition = firstChangedPosition ?: canonical.size.takeIf { existingCount > canonical.size }
+        val syncFromPosition = firstChangedPosition ?: canonicalEndPosition.takeIf { existingCount > canonicalEndPosition }
         if (syncFromPosition == null) {
             if (getStoredParkedMessageCount(sessionId) > 0) {
                 deleteParkedMessagesForSession(sessionId)
@@ -236,7 +344,7 @@ interface ChatHistoryDao {
             return
         }
 
-        val changedMessages = canonical.subList(syncFromPosition, canonical.size)
+        val changedMessages = canonical.subList(syncFromPosition - basePosition, canonical.size)
         deleteWorkspaceFileRefsFromPosition(sessionId, syncFromPosition)
         deleteMessagesFromPosition(sessionId, syncFromPosition)
         deleteParkedMessagesForSession(sessionId)

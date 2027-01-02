@@ -3,6 +3,7 @@ package com.zhousl.aether.data.chatdb
 import android.content.Context
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import kotlinx.coroutines.Dispatchers
 
 object AndroidChatHistoryDatabaseFactory {
     @Volatile
@@ -14,6 +15,7 @@ object AndroidChatHistoryDatabaseFactory {
             ChatHistoryDatabase::class.java,
             "aether_chat_history.db",
         ).setDriver(BundledSQLiteDriver())
+            .setQueryCoroutineContext(Dispatchers.IO)
             .addMigrations(*ChatHistoryMigrations)
             .build()
             .also { instance = it }

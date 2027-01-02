@@ -703,17 +703,45 @@ class SessionExecutionManager(
             val isReasoningModel = modelKey in cachedReasoningModels
             val modelsDevThinkingLevels = settingsRepository.loadThinkingCatalogCache()[modelKey]
             val modelsDevLimits = settingsRepository.loadModelLimitsCache()[modelKey]
+            val liveLoadedFromPosition = chatStateStore.state.value.sessions
+                .firstOrNull { it.id == handle.sessionId }
+                ?.loadedFromPosition
+                ?.coerceAtLeast(0)
+                ?: 0
+            val effectivePiBranchMessageId = request.piBranchMessageId ?: if (
+                request.forkPiSession && liveLoadedFromPosition > 0
+            ) {
+                chatRepository.getLastActiveMessageIdBeforePosition(
+                    sessionId = handle.sessionId,
+                    beforePosition = liveLoadedFromPosition,
+                )
+            } else {
+                null
+            }
             val resolvedSessionBranch = if (request.forkPiSession) {
                 com.zhousl.aether.data.pi.PiSessionBranch(
-                    request.piBranchMessageId?.let { messageId ->
+                    effectivePiBranchMessageId?.let { messageId ->
                         chatRepository.getAgentMessageEntryIds(handle.sessionId, messageId).lastOrNull()
                     },
                 )
             } else {
                 null
             }
+            val needsFullHistoryForPi = liveLoadedFromPosition > 0 && (
+                agentSessionMetadata == null ||
+                    (resolvedSessionBranch != null && resolvedSessionBranch.entryId.isNullOrBlank())
+                )
+            val fullRequestMessages = if (needsFullHistoryForPi) {
+                val unloadedPrefix = chatRepository.loadAllMessagesBeforePosition(
+                    sessionId = handle.sessionId,
+                    beforePosition = liveLoadedFromPosition,
+                )
+                unloadedPrefix + request.requestMessages
+            } else {
+                request.requestMessages
+            }
             val turnRequestMessages = selectPiTurnRequestMessages(
-                messages = request.requestMessages,
+                messages = fullRequestMessages,
                 hasValidatedSessionFile = agentSessionMetadata != null,
                 sessionBranch = resolvedSessionBranch,
             )
@@ -1306,11 +1334,16 @@ class SessionExecutionManager(
     private fun activateAssistantResponse(handle: SessionExecutionHandle): AssistantResponseIdentity {
         val startedAtMillis = System.currentTimeMillis()
         val turnId = "turn-$startedAtMillis-${UUID.randomUUID().toString().take(8)}"
+        val loadedFromPosition = chatStateStore.state.value.sessions
+            .firstOrNull { it.id == handle.sessionId }
+            ?.loadedFromPosition
+            ?.coerceAtLeast(0)
+            ?: 0
         return AssistantResponseIdentity(
             responseGroupId = "agent-group-$turnId",
             messageIdPrefix = "agent-$turnId",
             createdAtMillis = startedAtMillis,
-            checkpointFromPosition = syncActiveBranches(handle.retainedMessagesSnapshot()).size,
+            checkpointFromPosition = loadedFromPosition + syncActiveBranches(handle.retainedMessagesSnapshot()).size,
         ).also { identity ->
             synchronized(handle.lock) {
                 handle.assistantCheckpointJob?.cancel()

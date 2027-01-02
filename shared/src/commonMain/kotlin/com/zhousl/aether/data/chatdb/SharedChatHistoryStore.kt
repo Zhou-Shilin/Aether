@@ -1,6 +1,8 @@
 package com.zhousl.aether.data.chatdb
 
+import androidx.room.deferredTransaction
 import androidx.room.immediateTransaction
+import androidx.room.useReaderConnection
 import androidx.room.useWriterConnection
 import com.zhousl.aether.data.SharedActiveSkillContext
 import com.zhousl.aether.data.platformCurrentTimeMillis
@@ -244,6 +246,14 @@ private fun List<PersistedChatTool>.sharedToolSummaryText(): String = if (size =
     "Used $size tools"
 }
 
+data class LoadedChatSessionPage(
+    val session: PersistedChatSession,
+    val totalMessageCount: Int,
+    val loadedFromPosition: Int,
+) {
+    val hasOlderMessages: Boolean get() = loadedFromPosition > 0
+}
+
 class SharedChatHistoryStore(
     private val database: ChatHistoryDatabase,
 ) {
@@ -259,6 +269,74 @@ class SharedChatHistoryStore(
         val currentId = loadCurrentSessionId()
         if (isSharedDraftSessionId(currentId)) return null
         return currentId?.takeIf(String::isNotBlank)?.let { load(it) } ?: loadMostRecent()
+    }
+
+    suspend fun loadMostRecentTail(
+        limit: Int = DefaultInitialTailMessageLimit,
+    ): LoadedChatSessionPage? {
+        val session = dao.getSessions().firstOrNull() ?: return null
+        return loadSessionTail(session.id, limit)
+    }
+
+    suspend fun loadCurrentTail(
+        limit: Int = DefaultInitialTailMessageLimit,
+    ): LoadedChatSessionPage? {
+        val currentId = loadCurrentSessionId()
+        if (isSharedDraftSessionId(currentId)) return null
+        return currentId?.takeIf(String::isNotBlank)?.let { loadSessionTail(it, limit) }
+            ?: loadMostRecentTail(limit)
+    }
+
+    suspend fun loadSessionTail(
+        sessionId: String,
+        limit: Int = DefaultInitialTailMessageLimit,
+    ): LoadedChatSessionPage? = database.withReadTransaction {
+        val session = dao.getSession(sessionId) ?: return@withReadTransaction null
+        val totalCount = dao.getMessageCountForSession(session.id)
+        val tailEntities = dao.getLatestAlignedMessagesForSession(session.id, limit)
+        val loadedFromPosition = tailEntities.firstOrNull()?.position ?: 0
+        LoadedChatSessionPage(
+            session = session.toPersistedChatSession(
+                messages = tailEntities.map { it.decodePersistedChatMessage() },
+            ),
+            totalMessageCount = totalCount,
+            loadedFromPosition = loadedFromPosition,
+        )
+    }
+
+    suspend fun loadOlderMessages(
+        sessionId: String,
+        beforePosition: Int,
+        limit: Int = DefaultOlderMessagePageSize,
+    ): Pair<Int, List<PersistedChatMessage>> = database.withReadTransaction {
+        if (beforePosition <= 0 || limit <= 0) return@withReadTransaction 0 to emptyList()
+        val entities = dao.getOlderAlignedMessagesForSession(sessionId, beforePosition, limit)
+        val newLoadedFromPosition = entities.firstOrNull()?.position ?: 0
+        newLoadedFromPosition to entities.map { it.decodePersistedChatMessage() }
+    }
+
+    suspend fun loadAllMessagesBeforePosition(
+        sessionId: String,
+        beforePosition: Int,
+    ): List<PersistedChatMessage> = database.withReadTransaction {
+        if (beforePosition <= 0) return@withReadTransaction emptyList()
+        val result = ArrayList<PersistedChatMessage>(beforePosition)
+        var start = 0
+        while (start < beforePosition) {
+            val end = minOf(start + ChatHistoryMessageReadBatchSize, beforePosition)
+            val batch = dao.getMessagesForSessionInPositionRange(sessionId, start, end)
+            batch.forEach { entity -> result.add(entity.decodePersistedChatMessage()) }
+            start = end
+        }
+        result
+    }
+
+    suspend fun getLastActiveMessageIdBeforePosition(
+        sessionId: String,
+        beforePosition: Int,
+    ): String? {
+        if (beforePosition <= 0) return null
+        return dao.getLastActiveMessageIdBeforePosition(sessionId, beforePosition)
     }
 
     suspend fun loadCurrentSessionId(): String? =
@@ -289,41 +367,20 @@ class SharedChatHistoryStore(
     suspend fun loadSessionTitles(): List<Pair<String, String>> =
         dao.getSessions().map { session -> session.id to session.title }
 
-    suspend fun load(sessionId: String): PersistedChatSession? {
-        return database.withTransaction {
-            val session = dao.getSession(sessionId) ?: return@withTransaction null
-            val messages = dao.getMessageSummariesForSession(session.id).map { summary ->
-                val entity = checkNotNull(loadMessageEntityInChunks(summary)) {
+    suspend fun load(sessionId: String): PersistedChatSession? = database.withReadTransaction {
+        val session = dao.getSession(sessionId) ?: return@withReadTransaction null
+        val entities = runCatching {
+            dao.getAllMessagesForSessionBatched(session.id)
+        }.getOrElse {
+            dao.getMessageSummariesForSession(session.id).map { summary ->
+                checkNotNull(loadMessageEntityInChunks(summary)) {
                     "Unable to read stored chat message ${summary.id}."
                 }
-                runCatching {
-                    val json = Json.parseToJsonElement(entity.messageJson).jsonObject
-                    json.toPersistedChatMessage(
-                        fallbackId = entity.id,
-                        fallbackCreatedAtMillis = entity.createdAtMillis ?: 0,
-                        fallbackResponseGroupId = entity.responseGroupId.orEmpty(),
-                        fallbackDisplayKind = entity.displayKind.orEmpty(),
-                    )
-                }.getOrElse {
-                    // Preserve the original payload for recovery and the next write. A corrupt
-                    // row must not disappear merely because structured decoding failed.
-                    summary.toPersistedChatMessage(entity.messageJson)
-                }
             }
-            PersistedChatSession(
-                id = session.id,
-                title = session.title,
-                preview = session.preview,
-                messages = messages,
-                hasCustomTitle = session.hasCustomTitle,
-                // Skill and MCP activation is owned by Pi SessionManager; never restore legacy Room state.
-                selectedSkillIds = emptyList(),
-                activeSkills = emptyList(),
-                activeMcpServerIds = emptyList(),
-                chromeEnabled = session.chromeEnabled,
-                selectedModelKey = session.selectedModelKey,
-            )
         }
+        session.toPersistedChatSession(
+            messages = entities.map { it.decodePersistedChatMessage() },
+        )
     }
 
     /**
@@ -523,43 +580,54 @@ class SharedChatHistoryStore(
         selectedModelKey: String = "",
         titleOverride: String? = null,
         hasCustomTitle: Boolean = false,
+        basePosition: Int = 0,
     ) = writeMutex.withLock {
+        val messageEntities = messages.mapIndexed { index, message ->
+            val json = message.toJsonObject()
+            ChatMessageEntity(
+                sessionId = sessionId,
+                id = message.id,
+                position = basePosition + index,
+                messageJson = json.toString(),
+                author = if (message.fromUser) "User" else "Agent",
+                text = message.text,
+                createdAtMillis = message.createdAtMillis,
+                responseGroupId = message.responseGroupId.ifBlank { null },
+                displayKind = message.displayKind.name,
+                hasUsageStatistics = message.usage != null,
+                isIncomplete = false,
+            )
+        }
+        val retainedAgentMessageIds = messages.allBranchMessageIds()
+        val workspaceFileRefs = messages.toWorkspaceFileRefs(sessionId)
+        val metadata = deriveSharedSessionMetadata(messages)
         database.withTransaction {
-            val metadata = deriveSharedSessionMetadata(messages)
+            val existingSession = if (basePosition > 0 && titleOverride.isNullOrBlank()) {
+                dao.getSession(sessionId)
+            } else {
+                null
+            }
+            val resolvedTitle = titleOverride?.trim().takeUnless { it.isNullOrBlank() }
+                ?: existingSession?.title?.takeIf(String::isNotBlank)
+                ?: metadata.first
             dao.upsertSession(
                 ChatSessionEntity(
                     id = sessionId,
-                    title = titleOverride?.trim().takeUnless { it.isNullOrBlank() }
-                        ?: metadata.first,
+                    title = resolvedTitle,
                     preview = metadata.second,
-                    hasCustomTitle = hasCustomTitle,
+                    hasCustomTitle = hasCustomTitle || (existingSession?.hasCustomTitle == true),
                     agentModeEnabled = false,
                     chromeEnabled = chromeEnabled,
                     selectedModelKey = selectedModelKey,
                     sortOrder = -platformSortOrder(),
                 )
             )
-            val messageEntities = messages.mapIndexed { index, message ->
-                val json = message.toJsonObject()
-                ChatMessageEntity(
-                    sessionId = sessionId,
-                    id = message.id,
-                    position = index,
-                    messageJson = json.toString(),
-                    author = if (message.fromUser) "User" else "Agent",
-                    text = message.text,
-                    createdAtMillis = message.createdAtMillis,
-                    responseGroupId = message.responseGroupId.ifBlank { null },
-                    displayKind = message.displayKind.name,
-                    hasUsageStatistics = message.usage != null,
-                    isIncomplete = false,
-                )
-            }
             dao.syncMessagesForSession(
                 sessionId = sessionId,
                 messages = messageEntities,
-                retainedAgentMessageIds = messages.allBranchMessageIds(),
-                workspaceFileRefs = messages.toWorkspaceFileRefs(sessionId),
+                retainedAgentMessageIds = retainedAgentMessageIds,
+                workspaceFileRefs = workspaceFileRefs,
+                basePosition = basePosition,
             )
             dao.upsertMeta(
                 ChatStateMetaEntity(
@@ -590,6 +658,49 @@ class SharedChatHistoryStore(
 
 private suspend fun <R> ChatHistoryDatabase.withTransaction(block: suspend () -> R): R =
     useWriterConnection { connection -> connection.immediateTransaction { block() } }
+
+private suspend fun <R> ChatHistoryDatabase.withReadTransaction(block: suspend () -> R): R =
+    useReaderConnection { connection -> connection.deferredTransaction { block() } }
+
+private fun ChatSessionEntity.toPersistedChatSession(
+    messages: List<PersistedChatMessage>,
+): PersistedChatSession = PersistedChatSession(
+    id = id,
+    title = title,
+    preview = preview,
+    messages = messages,
+    hasCustomTitle = hasCustomTitle,
+    // Skill and MCP activation is owned by Pi SessionManager; never restore legacy Room state.
+    selectedSkillIds = emptyList(),
+    activeSkills = emptyList(),
+    activeMcpServerIds = emptyList(),
+    chromeEnabled = chromeEnabled,
+    selectedModelKey = selectedModelKey,
+)
+
+private fun ChatMessageEntity.decodePersistedChatMessage(): PersistedChatMessage =
+    runCatching {
+        val json = Json.parseToJsonElement(messageJson).jsonObject
+        json.toPersistedChatMessage(
+            fallbackId = id,
+            fallbackCreatedAtMillis = createdAtMillis ?: 0,
+            fallbackResponseGroupId = responseGroupId.orEmpty(),
+            fallbackDisplayKind = displayKind.orEmpty(),
+        )
+    }.getOrElse {
+        // Preserve the original payload for recovery and the next write. A corrupt
+        // row must not disappear merely because structured decoding failed.
+        PersistedChatMessage(
+            id = id,
+            text = text,
+            fromUser = author.equals("User", ignoreCase = true),
+            createdAtMillis = createdAtMillis ?: 0L,
+            responseGroupId = responseGroupId.orEmpty(),
+            displayKind = PersistedMessageDisplayKind.entries.firstOrNull { it.name == displayKind }
+                ?: PersistedMessageDisplayKind.Standard,
+            providerPayloadJson = messageJson,
+        )
+    }
 
 private fun ChatMessageSummaryEntity.toMessageEntity(messageJson: String) = ChatMessageEntity(
     sessionId = sessionId,

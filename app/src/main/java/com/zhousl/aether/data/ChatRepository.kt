@@ -7,7 +7,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.room.deferredTransaction
 import androidx.room.immediateTransaction
+import androidx.room.useReaderConnection
 import androidx.room.useWriterConnection
 import com.zhousl.aether.data.chatdb.ChatHistoryDao
 import com.zhousl.aether.data.chatdb.ChatHistoryDatabase
@@ -20,6 +22,8 @@ import com.zhousl.aether.data.chatdb.ChatSessionEntity
 import com.zhousl.aether.data.chatdb.ChatSessionMessageStatsEntity
 import com.zhousl.aether.data.chatdb.ChatStateMetaEntity
 import com.zhousl.aether.data.chatdb.ChatWorkspaceFileRefEntity
+import com.zhousl.aether.data.chatdb.DefaultInitialTailMessageLimit
+import com.zhousl.aether.data.chatdb.DefaultOlderMessagePageSize
 
 import com.zhousl.aether.ui.AttachmentKind
 import com.zhousl.aether.ui.AttachmentWorkspaceState
@@ -95,6 +99,7 @@ data class AssistantResponseCheckpoint(
 
 enum class PersistedChatWriteIntent {
     SyncSnapshot,
+    SelectSession,
     DeleteSession,
     ReplaceFromImport,
 }
@@ -129,6 +134,14 @@ private suspend fun <R> ChatHistoryDatabase.withTransaction(
     }
 }
 
+private suspend fun <R> ChatHistoryDatabase.withReadTransaction(
+    block: suspend () -> R,
+): R = useReaderConnection { connection ->
+    connection.deferredTransaction {
+        block()
+    }
+}
+
 class ChatRepository(
     private val context: Context,
     private val database: ChatHistoryDatabase = AndroidChatHistoryDatabaseFactory.getInstance(context),
@@ -138,6 +151,8 @@ class ChatRepository(
     private val restoredMessageCacheMutex = Mutex()
     private val showcaseInitializationMutex = Mutex()
     private var showcaseInitialized = false
+    @Volatile
+    private var legacyMigrationVerified = false
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override val chatState: Flow<PersistedChatState> = flow {
@@ -185,32 +200,40 @@ class ChatRepository(
                         )
                     )
                 } else {
-                    combine(
-                        chatHistoryDao.observeMessageStatsForSessions(sessionIds),
-                        if (currentSessionId == null) {
+                    chatHistoryDao.observeMessageStatsForSessions(sessionIds).mapLatest { stats ->
+                        val statsBySessionId = stats.associateBy { it.sessionId }
+                        val currentTail = if (currentSessionId == null) {
                             clearRestoredMessageCache()
-                            flowOf(emptyList())
+                            null
                         } else {
-                            chatHistoryDao.observeMessageSummariesForSession(currentSessionId).mapLatest { summaries ->
-                                restoredMessageCacheMutex.withLock {
-                                    restoredMessageCache.keys.retainAll(summaries.mapTo(mutableSetOf()) { it.cacheKey })
-                                    database.withTransaction {
-                                        chatHistoryDao.getMessagesForSummariesSafely(
-                                            summaries = summaries,
-                                            restoredMessageCache = restoredMessageCache,
-                                        )
-                                    }
+                            database.withReadTransaction {
+                                val entities = chatHistoryDao.getLatestAlignedMessagesForSession(
+                                    sessionId = currentSessionId,
+                                    limit = DefaultInitialTailMessageLimit,
+                                )
+                                val loadedFromPosition = entities.firstOrNull()?.position ?: 0
+                                loadedFromPosition to entities.map { entity ->
+                                    LoadedChatMessage(
+                                        sessionId = entity.sessionId,
+                                        position = entity.position,
+                                        message = ChatMessageEntityMapper.toChatMessage(entity, entity.position),
+                                    )
                                 }
                             }
-                        },
-                    ) { stats, currentMessages ->
-                        val statsBySessionId = stats.associateBy { it.sessionId }
-                        val currentMessagesBySessionId = currentMessages.groupBy { it.sessionId }
+                        }
                         val sessions = state.rows.map { session ->
-                            session.toChatSession(
-                                messages = currentMessagesBySessionId[session.id].orEmpty(),
-                                stats = statsBySessionId[session.id],
-                            )
+                            if (session.id == currentSessionId && currentTail != null) {
+                                session.toChatSession(
+                                    messages = currentTail.second,
+                                    stats = statsBySessionId[session.id],
+                                    loadedFromPosition = currentTail.first,
+                                )
+                            } else {
+                                session.toChatSession(
+                                    messages = emptyList(),
+                                    stats = statsBySessionId[session.id],
+                                )
+                            }
                         }
                         PersistedChatState(
                             sessions = sessions,
@@ -247,54 +270,122 @@ class ChatRepository(
         )
     }
 
+    suspend fun getSessionTail(
+        sessionId: String,
+        limit: Int = DefaultInitialTailMessageLimit,
+    ): ChatSession? {
+        migrateLegacyChatStateIfNeeded()
+        return database.withReadTransaction {
+            val session = chatHistoryDao.getSession(sessionId) ?: return@withReadTransaction null
+            val stats = chatHistoryDao.getMessageStatsForSessions(listOf(sessionId)).firstOrNull()
+            val entities = chatHistoryDao.getLatestAlignedMessagesForSession(sessionId, limit)
+            val loadedFromPosition = entities.firstOrNull()?.position ?: 0
+            val messages = entities.map { entity ->
+                LoadedChatMessage(
+                    sessionId = entity.sessionId,
+                    position = entity.position,
+                    message = ChatMessageEntityMapper.toChatMessage(entity, entity.position),
+                )
+            }
+            session.toChatSession(
+                messages = messages,
+                stats = stats,
+                loadedFromPosition = loadedFromPosition,
+            )
+        }
+    }
+
+    suspend fun loadOlderMessagesForSession(
+        sessionId: String,
+        beforePosition: Int,
+        limit: Int = DefaultOlderMessagePageSize,
+    ): Pair<Int, List<ChatMessage>> {
+        migrateLegacyChatStateIfNeeded()
+        if (beforePosition <= 0 || limit <= 0) return 0 to emptyList()
+        return database.withReadTransaction {
+            val entities = chatHistoryDao.getOlderAlignedMessagesForSession(
+                sessionId = sessionId,
+                beforePosition = beforePosition,
+                limit = limit,
+            )
+            val newLoadedFromPosition = entities.firstOrNull()?.position ?: 0
+            val decoded = entities.map { entity ->
+                ChatMessageEntityMapper.toChatMessage(entity, entity.position)
+            }
+            newLoadedFromPosition to decoded
+        }
+    }
+
+    suspend fun loadAllMessagesBeforePosition(
+        sessionId: String,
+        beforePosition: Int,
+    ): List<ChatMessage> {
+        migrateLegacyChatStateIfNeeded()
+        if (beforePosition <= 0) return emptyList()
+        return database.withReadTransaction {
+            val result = ArrayList<ChatMessage>(beforePosition)
+            var start = 0
+            while (start < beforePosition) {
+                val end = minOf(start + 64, beforePosition)
+                val batch = chatHistoryDao.getMessagesForSessionInPositionRange(sessionId, start, end)
+                batch.forEach { entity ->
+                    result.add(ChatMessageEntityMapper.toChatMessage(entity, entity.position))
+                }
+                start = end
+            }
+            result
+        }
+    }
+
+    suspend fun getLastActiveMessageIdBeforePosition(
+        sessionId: String,
+        beforePosition: Int,
+    ): String? {
+        migrateLegacyChatStateIfNeeded()
+        if (beforePosition <= 0) return null
+        return chatHistoryDao.getLastActiveMessageIdBeforePosition(sessionId, beforePosition)
+    }
+
     suspend fun getSessionWithMessages(sessionId: String): ChatSession? {
         migrateLegacyChatStateIfNeeded()
-        return restoredMessageCacheMutex.withLock {
-            database.withTransaction {
-                val session = chatHistoryDao.getSession(sessionId) ?: return@withTransaction null
-                val summaries = chatHistoryDao.getMessageSummariesForSession(sessionId)
-                val messages = chatHistoryDao.getMessagesForSummariesSafely(
-                    summaries = summaries,
-                    restoredMessageCache = restoredMessageCache,
-                )
-                session.toChatSession(messages = messages)
-            }
+        return database.withReadTransaction {
+            val session = chatHistoryDao.getSession(sessionId) ?: return@withReadTransaction null
+            val messages = chatHistoryDao.loadAllSessionMessagesDirectlyOrFallback(sessionId)
+            session.toChatSession(messages = messages)
         }
     }
 
     suspend fun getSessionsWithMessages(): List<ChatSession> {
         migrateLegacyChatStateIfNeeded()
-        return restoredMessageCacheMutex.withLock {
-            database.withTransaction {
-                val sessions = chatHistoryDao.getSessions()
-                val sessionIds = sessions.map { it.id }
-                if (sessionIds.isEmpty()) return@withTransaction emptyList()
-                val summariesBySessionId = chatHistoryDao.getMessageSummariesForSessions(sessionIds)
-                    .groupBy { it.sessionId }
-                sessions.map { session ->
-                    val messages = chatHistoryDao.getMessagesForSummariesSafely(
-                        summaries = summariesBySessionId[session.id].orEmpty(),
-                        restoredMessageCache = restoredMessageCache,
-                    )
-                    session.toChatSession(messages = messages)
-                }
+        return database.withReadTransaction {
+            val sessions = chatHistoryDao.getSessions()
+            if (sessions.isEmpty()) return@withReadTransaction emptyList()
+            sessions.map { session ->
+                val messages = chatHistoryDao.loadAllSessionMessagesDirectlyOrFallback(session.id)
+                session.toChatSession(messages = messages)
             }
         }
     }
 
     suspend fun getUsageStatisticsSnapshot(): List<ChatUsageStatisticsSnapshot> {
         migrateLegacyChatStateIfNeeded()
-        return database.withTransaction {
-            chatHistoryDao.getUsageStatisticsMessageSummaries().mapNotNull { summary ->
-                val entity = try {
-                    chatHistoryDao.loadMessageEntityInChunks(summary)
-                } catch (throwable: Exception) {
-                    if (throwable is CancellationException) throw throwable
-                    null
-                } ?: return@mapNotNull null
+        return database.withReadTransaction {
+            val entities = runCatching {
+                chatHistoryDao.getUsageStatisticsMessages()
+            }.getOrElse {
+                chatHistoryDao.getUsageStatisticsMessageSummaries().mapNotNull { summary ->
+                    try {
+                        chatHistoryDao.loadMessageEntityInChunks(summary)
+                    } catch (throwable: Exception) {
+                        if (throwable is CancellationException) throw throwable
+                        null
+                    }
+                }
+            }
+            entities.mapNotNull { entity ->
                 val statistics = entity.messageJson.parseUsageStatisticsOrNull() ?: return@mapNotNull null
                 ChatUsageStatisticsSnapshot(
-                    sessionId = summary.sessionId,
+                    sessionId = entity.sessionId,
                     statistics = statistics,
                 )
             }
@@ -337,12 +428,12 @@ class ChatRepository(
 
     suspend fun getAgentSessionMetadata(chatSessionId: String): ChatAgentSessionEntity? {
         migrateLegacyChatStateIfNeeded()
-        return database.withTransaction { chatHistoryDao.getAgentSession(chatSessionId) }
+        return database.withReadTransaction { chatHistoryDao.getAgentSession(chatSessionId) }
     }
 
     suspend fun getAgentMessageEntryIds(chatSessionId: String, messageId: String): List<String> {
         migrateLegacyChatStateIfNeeded()
-        return database.withTransaction {
+        return database.withReadTransaction {
             chatHistoryDao.getAgentMessageRefs(chatSessionId, messageId).map { it.piEntryId }
         }
     }
@@ -611,12 +702,26 @@ class ChatRepository(
         migrationComplete: Boolean,
         writeIntent: PersistedChatWriteIntent = PersistedChatWriteIntent.SyncSnapshot,
     ) {
+        val safeCurrentSessionId = currentSessionId
+            .takeIf { id -> id == DraftSessionId || sessions.any { it.id == id } }
+            ?: sessions.firstOrNull()?.id
+            ?: DraftSessionId
+        if (writeIntent == PersistedChatWriteIntent.SelectSession) {
+            database.withTransaction {
+                val existingWorkspaceFileRefsComplete = chatHistoryDao.getMeta()?.workspaceFileRefsComplete ?: true
+                chatHistoryDao.upsertMeta(
+                    ChatStateMetaEntity(
+                        currentSessionId = safeCurrentSessionId.toStoredCurrentSessionId(),
+                        roomMigrationComplete = migrationComplete,
+                        workspaceFileRefsComplete = existingWorkspaceFileRefsComplete,
+                    )
+                )
+            }
+            return
+        }
+
         clearRestoredMessageCache()
         database.withTransaction {
-            val safeCurrentSessionId = currentSessionId
-                .takeIf { id -> id == DraftSessionId || sessions.any { it.id == id } }
-                ?: sessions.firstOrNull()?.id
-                ?: DraftSessionId
             if (sessions.isEmpty()) {
                 if (writeIntent == PersistedChatWriteIntent.SyncSnapshot && chatHistoryDao.getSessions().isNotEmpty()) {
                     return@withTransaction
@@ -654,15 +759,21 @@ class ChatRepository(
             sessions.forEach { session ->
                 val existingMessageCount = existingMessageCounts[session.id] ?: 0
                 val syncedMessages = syncActiveBranches(session.messages)
+                val basePosition = if (writeIntent == PersistedChatWriteIntent.ReplaceFromImport) {
+                    0
+                } else {
+                    session.loadedFromPosition.coerceAtLeast(0)
+                }
                 val isMetadataOnlySnapshot = writeIntent != PersistedChatWriteIntent.ReplaceFromImport &&
                     session.id != safeCurrentSessionId &&
+                    basePosition == 0 &&
                     syncedMessages.isEmpty() &&
                     existingMessageCount > 0
                 if (!isMetadataOnlySnapshot) {
                     val messageEntities = syncedMessages.mapIndexed { index, message ->
                         ChatMessageEntityMapper.toEntity(
                             sessionId = session.id,
-                            position = index,
+                            position = basePosition + index,
                             message = message,
                         )
                     }
@@ -672,6 +783,7 @@ class ChatRepository(
                         messages = messageEntities,
                         retainedAgentMessageIds = syncedMessages.allBranchMessageIds(),
                         workspaceFileRefs = workspaceFileRefs,
+                        basePosition = basePosition,
                     )
                 }
             }
@@ -708,72 +820,85 @@ class ChatRepository(
         map(String::trim).filter(String::isNotEmpty).distinct().sorted()
 
     // TODO(Room v2): remove legacy DataStore chat import.
-    private suspend fun migrateLegacyChatStateIfNeeded() = migrationMutex.withLock {
-        val preferences = context.chatDataStore.data.first()
-        val legacySessionsJson = preferences[SESSIONS_JSON].orEmpty()
-        val legacyMigrationComplete = preferences[ROOM_MIGRATION_COMPLETE] == true
-        val legacyCurrentSessionId = preferences[CURRENT_SESSION_ID]
-        val roomMeta = chatHistoryDao.getMeta()
+    private suspend fun migrateLegacyChatStateIfNeeded() {
+        if (legacyMigrationVerified) return
+        migrationMutex.withLock {
+            if (legacyMigrationVerified) return@withLock
+            val preferences = context.chatDataStore.data.first()
+            val legacySessionsJson = preferences[SESSIONS_JSON].orEmpty()
+            val legacyMigrationComplete = preferences[ROOM_MIGRATION_COMPLETE] == true
+            val legacyCurrentSessionId = preferences[CURRENT_SESSION_ID]
+            val roomMeta = chatHistoryDao.getMeta()
 
-        if (roomMeta?.roomMigrationComplete == true) {
-            rebuildWorkspaceFileRefsIfNeeded()
-            if (legacySessionsJson.isNotBlank() || preferences[CURRENT_SESSION_ID] != null) {
-                clearLegacyChatState()
+            if (roomMeta?.roomMigrationComplete == true) {
+                if (!roomMeta.workspaceFileRefsComplete) {
+                    rebuildWorkspaceFileRefsIfNeeded()
+                }
+                if (legacySessionsJson.isNotBlank() || preferences[CURRENT_SESSION_ID] != null) {
+                    clearLegacyChatState()
+                }
+                legacyMigrationVerified = true
+                return@withLock
             }
-            return@withLock
-        }
 
-        if (legacyMigrationComplete && legacySessionsJson.isBlank()) {
-            markRoomMigrationCompletePreservingExistingState()
-            if (preferences[CURRENT_SESSION_ID] != null) {
-                clearLegacyChatState()
+            if (legacyMigrationComplete && legacySessionsJson.isBlank()) {
+                markRoomMigrationCompletePreservingExistingState()
+                if (preferences[CURRENT_SESSION_ID] != null) {
+                    clearLegacyChatState()
+                }
+                legacyMigrationVerified = true
+                return@withLock
             }
-            return@withLock
-        }
 
-        if (legacySessionsJson.isBlank()) {
+            if (legacySessionsJson.isBlank()) {
+                markRoomMigrationCompletePreservingExistingState()
+                clearLegacyChatState()
+                legacyMigrationVerified = true
+                return@withLock
+            }
+
+            val existingSessions = chatHistoryDao.getSessions()
+            if (existingSessions.isNotEmpty()) {
+                markRoomMigrationCompletePreservingExistingState()
+                clearLegacyChatState()
+                legacyMigrationVerified = true
+                return@withLock
+            }
+
+            val legacyParseResult = parseChatSessionsForMigration(legacySessionsJson)
+            val legacySessions = legacyParseResult.sessions
+            if (legacyParseResult.recoveredFromCorruption) {
+                // TODO(Room v2): remove with legacy DataStore chat import.
+                replaceChatStateBatched(
+                    sessions = legacySessions,
+                    currentSessionId = resolveLegacyCurrentSessionIdForMigration(
+                        legacyCurrentSessionId = legacyCurrentSessionId,
+                        legacySessions = legacySessions,
+                    ),
+                    migrationComplete = true,
+                )
+                clearLegacyChatState()
+                legacyMigrationVerified = true
+                return@withLock
+            }
+            if (legacySessions.isNotEmpty()) {
+                replaceChatStateBatched(
+                    sessions = legacySessions,
+                    currentSessionId = resolveLegacyCurrentSessionIdForMigration(
+                        legacyCurrentSessionId = legacyCurrentSessionId,
+                        legacySessions = legacySessions,
+                    ),
+                    migrationComplete = true,
+                )
+                clearLegacyChatState()
+                legacyMigrationVerified = true
+                return@withLock
+            }
+
             markRoomMigrationCompletePreservingExistingState()
             clearLegacyChatState()
-            return@withLock
+            legacyMigrationVerified = true
         }
-
-        val existingSessions = chatHistoryDao.getSessions()
-        if (existingSessions.isNotEmpty()) {
-            markRoomMigrationCompletePreservingExistingState()
-            clearLegacyChatState()
-            return@withLock
-        }
-
-        val legacyParseResult = parseChatSessionsForMigration(legacySessionsJson)
-        val legacySessions = legacyParseResult.sessions
-        if (legacyParseResult.recoveredFromCorruption) {
-            // TODO(Room v2): remove with legacy DataStore chat import.
-            replaceChatStateBatched(
-                sessions = legacySessions,
-                currentSessionId = resolveLegacyCurrentSessionIdForMigration(
-                    legacyCurrentSessionId = legacyCurrentSessionId,
-                    legacySessions = legacySessions,
-                ),
-                migrationComplete = true,
-            )
-            clearLegacyChatState()
-            return@withLock
-        }
-        if (legacySessions.isNotEmpty()) {
-            replaceChatStateBatched(
-                sessions = legacySessions,
-                currentSessionId = resolveLegacyCurrentSessionIdForMigration(
-                    legacyCurrentSessionId = legacyCurrentSessionId,
-                    legacySessions = legacySessions,
-                ),
-                migrationComplete = true,
-            )
-            clearLegacyChatState()
-            return@withLock
-        }
-
-        markRoomMigrationCompletePreservingExistingState()
-        clearLegacyChatState()
     }
 
     private suspend fun markRoomMigrationCompletePreservingExistingState() {
@@ -902,6 +1027,35 @@ internal fun resolveLegacyCurrentSessionIdForMigration(
 
 private fun String?.toStoredCurrentSessionId(): String? = this
     ?.takeUnless { it.isBlank() || it == DraftSessionId }
+
+private suspend fun ChatHistoryDao.loadAllSessionMessagesDirectlyOrFallback(
+    sessionId: String,
+): List<LoadedChatMessage> = runCatching {
+    getAllMessagesForSessionBatched(sessionId).map { entity ->
+        LoadedChatMessage(
+            sessionId = entity.sessionId,
+            position = entity.position,
+            message = ChatMessageEntityMapper.toChatMessage(entity, entity.position),
+        )
+    }
+}.getOrElse {
+    val summaries = getMessageSummariesForSession(sessionId)
+    summaries.map { summary ->
+        val message = try {
+            loadMessageEntityInChunks(summary)?.let { entity ->
+                ChatMessageEntityMapper.toChatMessage(entity, entity.position)
+            }
+        } catch (throwable: Exception) {
+            if (throwable is CancellationException) throw throwable
+            null
+        } ?: ChatMessageEntityMapper.summaryToChatMessage(summary)
+        LoadedChatMessage(
+            sessionId = summary.sessionId,
+            position = summary.position,
+            message = message,
+        )
+    }
+}
 
 private suspend fun ChatHistoryDao.getMessagesForSummariesSafely(
     summaries: List<ChatMessageSummaryEntity>,
@@ -1057,15 +1211,18 @@ private fun ChatMessage.collectWorkspaceFilePathsForIndex(): List<String> =
 private fun ChatSessionEntity.toChatSession(
     messages: List<LoadedChatMessage>,
     stats: ChatSessionMessageStatsEntity? = null,
+    loadedFromPosition: Int = 0,
 ): ChatSession {
     val orderedMessages = messages.sortedBy { it.position }.map { it.message }
+    val normalizedLoadedFromPosition = loadedFromPosition.coerceAtLeast(0)
     return ChatSession(
         id = id,
         title = title,
         preview = preview,
         hasCustomTitle = hasCustomTitle,
         messages = orderedMessages,
-        messageCount = stats?.messageCount ?: orderedMessages.size,
+        loadedFromPosition = normalizedLoadedFromPosition,
+        messageCount = stats?.messageCount ?: (normalizedLoadedFromPosition + orderedMessages.size),
         lastMessageAtMillis = stats?.lastMessageAtMillis ?: orderedMessages.maxOfOrNull { it.createdAtMillis },
         selectedSkillIds = emptyList(),
         activeSkills = emptyList(),

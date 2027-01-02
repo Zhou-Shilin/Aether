@@ -1,6 +1,9 @@
 package com.zhousl.aether.ui
 
 import com.zhousl.aether.data.SharedActiveSkillContext
+import com.zhousl.aether.data.chatdb.LoadedChatSessionPage
+import com.zhousl.aether.data.chatdb.PersistedChatMessage
+import com.zhousl.aether.data.chatdb.PersistedChatSession
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -58,5 +61,30 @@ class SharedSessionUiStateTest {
         assertTrue(state.retainEnabledMcpSelections(setOf("enabled")))
         assertEquals(listOf("enabled"), state.activeMcpServerIds.toList())
         assertFalse(state.retainEnabledMcpSelections(setOf("enabled")))
+    }
+
+    @Test
+    fun loadedTailPageTracksUnloadedOlderHistoryMetadata() {
+        val page = LoadedChatSessionPage(
+            session = PersistedChatSession(
+                id = "long-session",
+                title = "Long chat",
+                preview = "Latest reply",
+                messages = listOf(
+                    PersistedChatMessage(id = "u-98", text = "recent question", fromUser = true),
+                    PersistedChatMessage(id = "a-99", text = "recent answer", fromUser = false),
+                ),
+            ),
+            totalMessageCount = 100,
+            loadedFromPosition = 98,
+        )
+
+        val uiState = page.toSharedSessionUiState()
+
+        assertTrue(uiState.hasOlderMessages)
+        assertEquals(98, uiState.loadedFromPosition)
+        assertEquals(100, uiState.totalPersistedMessageCount)
+        assertEquals(2, uiState.messages.size)
+        assertEquals("Long chat", uiState.title)
     }
 }

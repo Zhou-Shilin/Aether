@@ -79,6 +79,26 @@ class ChatHistoryMessageSyncTest {
         assertNull(firstChangedMessagePosition(checkpoint.take(1), completed.take(1), startPosition = 0))
         assertEquals(1, firstChangedMessagePosition(checkpoint.drop(1), completed.drop(1), startPosition = 1))
     }
+
+    @Test
+    fun canonicalPositionsRespectNonZeroBasePositionForTailSync() {
+        val canonical = canonicalActiveChatMessages(
+            sessionId = "session",
+            messages = listOf(
+                testMessage("session", "msg-100", 0),
+                testMessage("session", "msg-101", 1),
+            ),
+            basePosition = 100,
+        )
+        assertEquals(listOf(100, 101), canonical.map(ChatMessageEntity::position))
+        assertEquals(listOf("msg-100", "msg-101"), canonical.map(ChatMessageEntity::id))
+        assertNull(firstChangedMessagePosition(canonical, canonical, startPosition = 100))
+        val modified = listOf(
+            canonical[0],
+            canonical[1].copy(text = "updated"),
+        )
+        assertEquals(101, firstChangedMessagePosition(canonical, modified, startPosition = 100))
+    }
 }
 
 private fun testMessage(

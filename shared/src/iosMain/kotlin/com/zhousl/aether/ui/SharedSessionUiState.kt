@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.zhousl.aether.data.SharedActiveSkillContext
+import com.zhousl.aether.data.chatdb.LoadedChatSessionPage
 import com.zhousl.aether.data.chatdb.PersistedChatSession
 import com.zhousl.aether.data.chatdb.PersistedChatMessage
 import com.zhousl.aether.data.chatdb.deriveSharedSessionMetadata
@@ -14,6 +15,8 @@ import kotlinx.coroutines.Job
 internal class SharedSessionUiState(
     id: String,
     initialMessages: List<SharedChatMessage> = emptyList(),
+    initialLoadedFromPosition: Int = 0,
+    initialTotalMessageCount: Int = initialLoadedFromPosition + initialMessages.size,
     selectedSkillIds: List<String> = emptyList(),
     activeSkills: List<SharedActiveSkillContext> = emptyList(),
     activeMcpServerIds: List<String> = emptyList(),
@@ -25,6 +28,11 @@ internal class SharedSessionUiState(
     var id by mutableStateOf(id)
     var isDraft by mutableStateOf(isDraft)
     val messages = mutableStateListOf<SharedChatMessage>().apply { addAll(initialMessages) }
+    var loadedFromPosition by mutableStateOf(initialLoadedFromPosition.coerceAtLeast(0))
+    var totalPersistedMessageCount by mutableStateOf(
+        initialTotalMessageCount.coerceAtLeast(initialLoadedFromPosition + initialMessages.size),
+    )
+    var isLoadingOlderMessages by mutableStateOf(false)
     val queuedTurns = mutableStateListOf<SharedPendingTurn>()
     val selectedSkillIds = mutableStateListOf<String>().apply { addAll(selectedSkillIds) }
     val activeSkills = mutableStateListOf<SharedActiveSkillContext>().apply { addAll(activeSkills) }
@@ -40,6 +48,9 @@ internal class SharedSessionUiState(
 
     val isWorking: Boolean
         get() = job?.isActive == true
+
+    val hasOlderMessages: Boolean
+        get() = loadedFromPosition > 0
 }
 
 internal fun SharedSessionUiState.clearComposerDraft() {
@@ -59,18 +70,29 @@ internal fun SharedSessionUiState.retainEnabledMcpSelections(enabledMcpServerIds
     return activeMcpServerIds.size != previousSize
 }
 
-internal fun PersistedChatSession.toSharedSessionUiState(): SharedSessionUiState =
+internal fun PersistedChatSession.toSharedSessionUiState(
+    loadedFromPosition: Int = 0,
+    totalMessageCount: Int = loadedFromPosition + messages.size,
+): SharedSessionUiState =
     SharedSessionUiState(
         id = id,
         initialMessages = messages.map(PersistedChatMessage::toSharedChatMessage).filter { message ->
             message.fromUser || message.hasSharedVisibleAssistantWork()
         },
+        initialLoadedFromPosition = loadedFromPosition,
+        initialTotalMessageCount = totalMessageCount,
         selectedSkillIds = selectedSkillIds,
         activeSkills = activeSkills,
         activeMcpServerIds = activeMcpServerIds,
         selectedModelKey = selectedModelKey,
         title = title,
     ).also { state -> state.hasCustomTitle = hasCustomTitle }
+
+internal fun LoadedChatSessionPage.toSharedSessionUiState(): SharedSessionUiState =
+    session.toSharedSessionUiState(
+        loadedFromPosition = loadedFromPosition,
+        totalMessageCount = totalMessageCount,
+    )
 
 internal fun SharedSessionUiState.toPersistedSession(): PersistedChatSession {
     val persistedMessages = messages.toPersistedMessages()

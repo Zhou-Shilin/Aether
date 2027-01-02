@@ -240,7 +240,8 @@ data class ChatSession(
     val preview: String,
     val hasCustomTitle: Boolean = false,
     val messages: List<ChatMessage>,
-    val messageCount: Int = messages.size,
+    val loadedFromPosition: Int = 0,
+    val messageCount: Int = loadedFromPosition + messages.size,
     val lastMessageAtMillis: Long? = messages.maxOfOrNull { it.createdAtMillis },
     val selectedSkillIds: List<String> = emptyList(),
     val activeSkills: List<ActiveSkillContext> = emptyList(),
@@ -248,7 +249,10 @@ data class ChatSession(
     val agentModeEnabled: Boolean = false,
     val chromeEnabled: Boolean = false,
     val selectedModelKey: String = "",
-)
+) {
+    val hasOlderMessages: Boolean
+        get() = loadedFromPosition > 0
+}
 
 data class AppUpdateUiState(
     val isChecking: Boolean = false,
@@ -287,6 +291,7 @@ data class AetherUiState(
     val pendingStatusText: String = "",
     val pendingStatusDetail: String = "",
     val compactingSessionId: String? = null,
+    val loadingOlderMessagesSessionId: String? = null,
     val sessionExecutionStates: Map<String, SessionExecutionState> = emptyMap(),
     val unviewedCompletedSessionIds: Set<String> = emptySet(),
     val termuxSetupState: TermuxSetupState = TermuxSetupState(),

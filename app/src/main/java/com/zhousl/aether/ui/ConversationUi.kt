@@ -92,6 +92,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -321,6 +322,9 @@ fun ConversationScreen(
     pendingStatusDetail: String,
     activeTurnStartedAtMillis: Long?,
     isCompacting: Boolean,
+    hasOlderMessages: Boolean = false,
+    isLoadingOlderMessages: Boolean = false,
+    onLoadOlderMessages: () -> Unit = {},
     pendingInputs: List<PendingSessionInput>,
     inputValue: String,
     draftAttachments: List<ChatAttachment>,
@@ -386,13 +390,15 @@ fun ConversationScreen(
     isSending: Boolean,
 ) {
     val scope = rememberCoroutineScope()
+    val conversationItems = remember(messages) { buildConversationListItems(messages) }
     val listState = rememberSaveable(
         conversationStateKey,
         saver = LazyListState.Saver,
     ) {
-        LazyListState()
+        LazyListState(
+            firstVisibleItemIndex = if (conversationItems.isNotEmpty()) conversationItems.size else 0,
+        )
     }
-    val conversationItems = remember(messages) { buildConversationListItems(messages) }
     val timelineTargets = remember(conversationItems) {
         buildConversationTimelineTargets(conversationItems)
     }
@@ -476,11 +482,44 @@ fun ConversationScreen(
         }
     }
 
+    var didInitialBottomScroll by remember(conversationStateKey) {
+        mutableStateOf(conversationItems.isNotEmpty())
+    }
+    var previousFirstItemKey by remember(conversationStateKey) {
+        mutableStateOf(conversationItems.firstOrNull()?.key)
+    }
+    var previousConversationItemCount by remember(conversationStateKey) {
+        mutableIntStateOf(conversationItems.size)
+    }
+    val latestOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
+
     suspend fun scrollToConversationBottom() {
         val lastItemIndex = listState.layoutInfo.totalItemsCount - 1
         if (lastItemIndex >= 0) {
             listState.scrollToItem(lastItemIndex)
         }
+    }
+
+    LaunchedEffect(conversationItems) {
+        val newFirstKey = conversationItems.firstOrNull()?.key
+        val prevFirstKey = previousFirstItemKey
+        val prevCount = previousConversationItemCount
+        if (
+            prevFirstKey != null &&
+            newFirstKey != null &&
+            newFirstKey != prevFirstKey &&
+            conversationItems.size > prevCount
+        ) {
+            val shiftedIndex = conversationItems.indexOfFirst { it.key == prevFirstKey }
+            if (shiftedIndex > 0) {
+                listState.scrollToItem(
+                    index = listState.firstVisibleItemIndex + shiftedIndex,
+                    scrollOffset = listState.firstVisibleItemScrollOffset,
+                )
+            }
+        }
+        previousFirstItemKey = newFirstKey
+        previousConversationItemCount = conversationItems.size
     }
 
     LaunchedEffect(listState, shouldAutoFollow, animatedImeBottomPx, composerBodyHeightPx) {
@@ -503,6 +542,7 @@ fun ConversationScreen(
                     listState.layoutInfo.totalItemsCount > 0
                 ) {
                     scrollToConversationBottom()
+                    didInitialBottomScroll = true
                 }
             }
     }
@@ -582,7 +622,24 @@ fun ConversationScreen(
         withFrameNanos { }
         if (shouldAutoFollow && !listState.isScrollInProgress) {
             scrollToConversationBottom()
+            didInitialBottomScroll = true
         }
+    }
+    LaunchedEffect(
+        listState,
+        conversationStateKey,
+        hasOlderMessages,
+        isLoadingOlderMessages,
+        didInitialBottomScroll,
+    ) {
+        if (!hasOlderMessages || isLoadingOlderMessages || !didInitialBottomScroll) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }
+            .distinctUntilChanged()
+            .collect { (firstVisibleIndex, totalItemsCount) ->
+                if (totalItemsCount > 0 && firstVisibleIndex <= 4 && !isLoadingOlderMessages && hasOlderMessages) {
+                    latestOnLoadOlderMessages()
+                }
+            }
     }
 
     Scaffold(
@@ -628,7 +685,26 @@ fun ConversationScreen(
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
                     item(key = "aether-extension-chat-list-start") {
-                        AetherExtensionSlot(AetherExtensionSlotChatListStart)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            AetherExtensionSlot(AetherExtensionSlotChatListStart)
+                            if (isLoadingOlderMessages) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = AetherOnSurfaceVariant.copy(alpha = 0.7f),
+                                    )
+                                }
+                            }
+                        }
                     }
                     items(conversationItems, key = { it.key }) { item ->
                         when (item) {

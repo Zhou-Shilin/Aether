@@ -1,13 +1,18 @@
 package com.zhousl.aether.data.chatdb
 
-internal const val ChatHistoryMessageSyncChunkSize = 8
-internal const val ChatHistoryWorkspaceRefSyncChunkSize = 32
+internal const val ChatHistoryMessageSyncChunkSize = 64
+internal const val ChatHistoryMessageReadBatchSize = 64
+internal const val ChatHistoryWorkspaceRefSyncChunkSize = 64
 internal const val ChatHistoryAgentRefSyncChunkSize = 500
+const val DefaultInitialTailMessageLimit = 40
+const val DefaultOlderMessagePageSize = 60
 
 fun canonicalActiveChatMessages(
     sessionId: String,
     messages: List<ChatMessageEntity>,
+    basePosition: Int = 0,
 ): List<ChatMessageEntity> {
+    require(basePosition >= 0) { "basePosition must be non-negative." }
     if (messages.isEmpty()) return emptyList()
     val seenIds = HashSet<String>(messages.size)
     return messages.mapIndexed { index, message ->
@@ -18,7 +23,8 @@ fun canonicalActiveChatMessages(
         require(seenIds.add(message.id)) {
             "Duplicate chat message id ${message.id} in session $sessionId."
         }
-        if (message.position == index) message else message.copy(position = index)
+        val expectedPosition = basePosition + index
+        if (message.position == expectedPosition) message else message.copy(position = expectedPosition)
     }
 }
 
